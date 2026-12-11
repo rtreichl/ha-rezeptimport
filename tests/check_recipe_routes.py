@@ -1,0 +1,160 @@
+import asyncio
+import importlib
+import io
+import json
+import os
+import sys
+import time
+import uuid
+import tempfile
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
+from PIL import Image
+
+sys.path.insert(0, str(Path.cwd() / "custom_components"))
+for name in ("homeassistant", "homeassistant.components", "homeassistant.components.http",
+             "homeassistant.components.http.const", "homeassistant.helpers", "homeassistant.helpers.aiohttp_client"):
+    sys.modules[name] = ModuleType(name)
+components = sys.modules["homeassistant.components"]
+components.frontend = components.panel_custom = None
+http = sys.modules["homeassistant.components.http"]
+class View:
+    @staticmethod
+    def json(data, status_code=200):
+        return web.json_response(data, status=status_code)
+
+
+http.HomeAssistantView = View
+http.StaticPathConfig = None
+sys.modules["homeassistant.components.http.const"].KEY_HASS = "hass"
+sys.modules["homeassistant.components.http.const"].KEY_HASS_USER = "user"
+sys.modules["homeassistant.helpers.aiohttp_client"].async_get_clientsession = lambda hass: None
+sys.modules["homeassistant.helpers.event"] = ModuleType("homeassistant.helpers.event")
+sys.modules["homeassistant.helpers.event"].async_track_time_interval = lambda *args: None
+
+module = importlib.import_module("rezeptimport")
+image = io.BytesIO()
+Image.new("RGB", (380, 400), "tan").save(image, "JPEG")
+draft = dict(titel="Kartoffelpüree", zutaten=[{"name":"Kartoffeln","menge":1,"einheit":"kg"}],
+             schritte=["Kartoffeln kochen"], zeiten=["Zubereitungszeit 45 Minuten"], utensilien=[])
+
+def check_cleanup():
+    try:
+        import fcntl
+    except ImportError:
+        return
+
+    now = time.time()
+    with tempfile.TemporaryDirectory() as queue:
+        root = Path(queue)
+
+        def job_with_age(days, confirmed=False):
+            folder = root / uuid.uuid4().hex
+            folder.mkdir()
+            (folder / "auftrag.json").write_text("{}")
+            (folder / "seite-1.jpg").write_bytes(b"fixture")
+            if confirmed:
+                module.mark_imported(folder)
+            old = now - days * 86400
+            for file in folder.iterdir():
+                os.utime(file, (old, old))
+            os.utime(folder, (old, old))
+            return folder
+
+        imported = job_with_age(2, confirmed=True)
+        recent_import = job_with_age(.5, confirmed=True)
+        stale = job_with_age(8)
+        recent = job_with_age(6)
+        recently_used = job_with_age(8)
+        os.utime(recently_used / "seite-1.jpg", (now, now))
+        locked = job_with_age(8)
+        outside = job_with_age(8)
+        unrelated = root / "manual-backup"
+        outside.rename(unrelated)
+        alias = root / uuid.uuid4().hex
+        alias.symlink_to(unrelated, target_is_directory=True)
+        fd = os.open(locked, os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            module.clean_queue(root, now)
+            assert not imported.exists() and not stale.exists()
+            assert all(path.exists() for path in (recent_import, recent, recently_used, locked, unrelated, alias))
+        finally:
+            os.close(fd)
+    print("Upload retention, active locks and unrelated files passed.")
+
+
+async def run():
+    with tempfile.TemporaryDirectory() as queue:
+        module.QUEUE = Path(queue)
+        job = module.create_job([("jpg", image.getvalue())], "owner")
+        folder = module.QUEUE / job
+        module.write_json(folder / "status.json", {"status": "fertig"})
+        module.write_json(folder / "entwurf.json", draft)
+        view = module.RezeptView()
+        received = []
+        async def mock_mealie(hass):
+            return None
+        async def mock_publish(api, draft, job_id, uploader, cover):
+            received.append((draft, job_id, uploader, cover))
+            return {"name": draft["titel"], "slug": "kartoffelpuree"}, ""
+        module.publish = mock_publish
+        view.mealie = mock_mealie
+        async def executor(fn, *args):
+            return fn(*args)
+        app = web.Application()
+        app["hass"] = SimpleNamespace(data={module.DOMAIN: asyncio.Lock()}, async_add_executor_job=executor)
+        @web.middleware
+        async def auth(request, handler):
+            request["user"] = SimpleNamespace(is_admin=True, id=request.headers.get("owner", "owner"), name="Testperson")
+            return await handler(request)
+        app.middlewares.append(auth)
+        root = "/api/rezeptimport"
+        def dispatch(method):
+            async def wrapped(request):
+                return await method(request, **request.match_info)
+            return wrapped
+        app.router.add_get(root + "/{job_id}", dispatch(view.get))
+        app.router.add_get(root + "/{job_id}/{photo}", dispatch(view.get))
+        app.router.add_post(root + "/{job_id}/{photo}", dispatch(view.post))
+        app.router.add_put(root + "/{job_id}", dispatch(view.put))
+        async with TestClient(TestServer(app)) as client:
+            base = root + "/" + job
+            original = await client.get(base + "/seite-1.jpg-vorschau")
+            assert original.status == 200 and original.content_type == "image/jpeg", await original.text()
+            response = await client.post(base + "/titelbild", json={"seite":"seite-1.jpg","ecken":module.FULL_FRAME})
+            assert response.status == 200, await response.text()
+            token = (await response.json())["titelbild"]
+            assert (await client.get(base + "/" + token, headers={"owner": "other"})).status == 404
+            assert (await client.get(base + "/" + token)).status == 200
+            edit_path = base + "/retusche-" + token
+            assert (await client.post(edit_path, headers={"owner": "other"})).status == 404
+            task = folder / ("retusche-" + token)
+            queued = await client.post(edit_path)
+            assert queued.status == 202 and (await queued.json())["status"] == "wartet"
+            assert (task / "quelle.jpg").is_file()
+            module.write_json(task / "status.json", {"status": "fertig"})
+            (task / "ergebnis").write_bytes(image.getvalue())
+            edited = await (await client.get(edit_path)).json()
+            assert edited["status"] == "fertig"
+            assert not (task / "ergebnis").exists()
+            assert (await (await client.get(edit_path)).json())["titelbild"] == edited["titelbild"]
+            assert (await client.get(base + "/" + edited["titelbild"])).status == 200
+            editable = {**draft, "titelbild": token}
+            first = await (await client.put(base, json=editable)).json()
+            second = await (await client.put(base, json={**editable, "titel": "Feines Kartoffelpüree"})).json()
+            assert (await client.post(base + "/mealie", params={"version": first["version"]})).status == 409
+            result = await client.post(base + "/mealie", params={"version": second["version"]})
+            assert result.status == 200, await result.text()
+            assert (folder / "import-bestaetigt").is_file()
+            [published] = received
+            assert published[0]["dauer"]["performTime"] == 45 and published[0]["titel"] == "Feines Kartoffelpüree"
+            assert published[1:3] == (job, "Testperson") and published[3].startswith(b"\xff\xd8")
+    print("Home Assistant route fixture passed: original image, image processing, access control, draft revision and publish.")
+
+if __name__ == "__main__":
+    check_cleanup()
+    asyncio.run(run())

@@ -1,0 +1,4 @@
+aiohttp>=3.10,<4
+Pillow>=11.3,<13
+jsonschema>=4.25,<5
+voluptuous>=0.15,<1

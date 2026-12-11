@@ -1,0 +1,297 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "titel",
+    "beschreibung",
+    "portionen",
+    "zeiten",
+    "zutaten",
+    "schritte",
+    "utensilien",
+    "urspruengliche_url",
+    "quellnaehrwerte",
+    "pruefhinweise",
+    "dauer",
+    "geschaetzte_naehrwerte",
+    "bildvorschlag",
+    "fertiggewicht_gramm"
+  ],
+  "properties": {
+    "titel": {
+      "type": "string"
+    },
+    "beschreibung": {
+      "type": "string"
+    },
+    "portionen": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "zeiten": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "zutaten": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "menge",
+          "einheit",
+          "name",
+          "notiz",
+          "gruppe"
+        ],
+        "properties": {
+          "menge": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "einheit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "notiz": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "gruppe": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "schritte": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "utensilien": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "urspruengliche_url": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "quellnaehrwerte": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "feld",
+          "wert",
+          "bezug"
+        ],
+        "properties": {
+          "feld": {
+            "type": "string"
+          },
+          "wert": {
+            "type": "string"
+          },
+          "bezug": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "pruefhinweise": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "dauer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "prepTime",
+        "performTime",
+        "totalTime"
+      ],
+      "properties": {
+        "prepTime": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "performTime": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "totalTime": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      }
+    },
+    "geschaetzte_naehrwerte": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "calories",
+        "carbohydrateContent",
+        "cholesterolContent",
+        "fatContent",
+        "fiberContent",
+        "proteinContent",
+        "saturatedFatContent",
+        "sodiumContent",
+        "sugarContent",
+        "transFatContent",
+        "unsaturatedFatContent"
+      ],
+      "properties": {
+        "calories": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "carbohydrateContent": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "cholesterolContent": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "fatContent": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "fiberContent": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "proteinContent": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "saturatedFatContent": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "sodiumContent": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "sugarContent": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "transFatContent": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "unsaturatedFatContent": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      }
+    },
+    "bildvorschlag": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "seite",
+        "oben_links",
+        "oben_rechts",
+        "unten_rechts",
+        "unten_links",
+        "drehung"
+      ],
+      "properties": {
+        "seite": {
+          "type": "integer"
+        },
+        "oben_links": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "oben_rechts": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "unten_rechts": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "unten_links": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "drehung": {
+          "type": "integer"
+        }
+      }
+    },
+    "fertiggewicht_gramm": {
+      "type": [
+        "number",
+        "null"
+      ]
+    }
+  }
+}

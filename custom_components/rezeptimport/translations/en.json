@@ -1,0 +1,38 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Rezeptimport",
+        "description": "{worker_status}\n\n[CodexInHA installation]({codex_status_url})\n\nEnter the Mealie base URL and an API token.",
+        "data": {
+          "url": "Mealie URL",
+          "token": "Mealie API-Token"
+        }
+      },
+      "reconfigure": {
+        "title": "Change the Mealie connection",
+        "description": "{worker_status}\n\n[CodexInHA installation]({codex_status_url})\n\nEnter the Mealie base URL and an API token.",
+        "data": {
+          "url": "Mealie URL",
+          "token": "Mealie API-Token"
+        }
+      }
+    },
+    "worker": {
+      "missing": "CodexInHA is missing. Install the CodexInHA app.",
+      "stopped": "CodexInHA is installed. Start the app.",
+      "worker_missing": "CodexInHA is running. Set up the recipe worker as described in the README and restart the app.",
+      "ready": "The CodexInHA recipe worker is ready.",
+      "supervisor_unavailable": "The Supervisor app list is currently unavailable."
+    },
+    "error": {
+      "invalid_settings": "Enter a valid Mealie URL and API token.",
+      "invalid_auth": "Mealie rejected the API token.",
+      "cannot_connect": "Mealie could not be contacted at this address."
+    },
+    "abort": {
+      "single_instance_allowed": "Recipe Import is already configured.",
+      "reconfigure_successful": "Mealie connection updated."
+    }
+  }
+}

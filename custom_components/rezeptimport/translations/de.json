@@ -1,0 +1,38 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Rezeptimport",
+        "description": "{worker_status}\n\n[CodexInHA-Installation]({codex_status_url})\n\nGib die Mealie-Basis-URL und einen API-Token ein.",
+        "data": {
+          "url": "Mealie-URL",
+          "token": "Mealie API-Token"
+        }
+      },
+      "reconfigure": {
+        "title": "Mealie-Verbindung ändern",
+        "description": "{worker_status}\n\n[CodexInHA-Installation]({codex_status_url})\n\nGib die Mealie-Basis-URL und einen API-Token ein.",
+        "data": {
+          "url": "Mealie-URL",
+          "token": "Mealie API-Token"
+        }
+      }
+    },
+    "worker": {
+      "missing": "CodexInHA fehlt. Installiere die CodexInHA-App.",
+      "stopped": "CodexInHA ist installiert. Starte die App.",
+      "worker_missing": "CodexInHA läuft. Richte den Rezept-Worker laut README ein und starte die App neu.",
+      "ready": "Der CodexInHA-Rezept-Worker ist bereit.",
+      "supervisor_unavailable": "Die App-Liste des Supervisors ist derzeit nicht verfügbar."
+    },
+    "error": {
+      "invalid_settings": "Gib eine gültige Mealie-URL und einen API-Token ein.",
+      "invalid_auth": "Mealie hat den API-Token abgelehnt.",
+      "cannot_connect": "Mealie ist unter dieser Adresse nicht erreichbar."
+    },
+    "abort": {
+      "single_instance_allowed": "Rezeptimport ist bereits eingerichtet.",
+      "reconfigure_successful": "Mealie-Verbindung aktualisiert."
+    }
+  }
+}

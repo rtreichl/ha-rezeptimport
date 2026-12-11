@@ -1,0 +1,28 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: python -m pip install -r tests/requirements.txt
+      - run: python -m compileall -q custom_components
+      - run: bash -n codexinha/codexinha-worker.sh
+      - run: node --check custom_components/rezeptimport/panel.js
+      - run: node --test tests/panel.test.cjs
+      - run: python tests/check_recipe_routes.py
+      - run: python tests/check_recipe_import.py
+      - run: python tests/check_setup.py

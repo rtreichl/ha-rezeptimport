@@ -1,0 +1,63 @@
+<img src="custom_components/rezeptimport/brand/icon.png" width="96" alt="Rezeptimport-Logo">
+
+# Rezeptimport für Home Assistant und Mealie
+
+Fotografiere ein Rezept, prüfe den bearbeitbaren Entwurf in Home Assistant und speichere ihn in Mealie. CodexInHA liest Rezeptseiten aus. Der Importer verknüpft Zutaten, Einheiten und Utensilien mit deinem Mealie-Katalog und speichert Zeiten, Nährwerte und das gewählte Titelbild in den vorgesehenen Rezeptfeldern.
+
+## Voraussetzungen
+
+- Home Assistant OS ab 2026.12 mit der App [CodexInHA](https://github.com/LayerTM/CodexInHA#installation).
+- Eine funktionierende Codex-Anmeldung in der App. Die integrierte Codex-Bildbearbeitung ist für die optionale Retusche erforderlich.
+- Eine erreichbare Mealie-Instanz mit einem API-Token für Rezeptimporte. Der zugehörige Benutzer braucht Schreibrechte für Rezepte und, für neu anzulegende Tags oder Utensilien, Zugriff auf deren Verwaltung. Der Lesetest bei der Einrichtung prüft die Anmeldung.
+
+## Installation
+
+1. Öffne **Einstellungen → Marketplace → Aus Link hinzufügen** und verwende `https://github.com/rtreichl/ha-rezeptimport`. Wähle **Integration** und installiere **Rezeptimport**. Alternativ kopiere `custom_components/rezeptimport/` nach `/config/custom_components/`.
+2. Kopiere `codexinha/rezept.schema.json` und `codexinha/codexinha-worker.sh` nach `/share/rezeptimport-worker/`. Ergänze diesen Eintrag in den bestehenden `init_commands` von CodexInHA und starte die App neu.
+
+   ```sh
+   nohup bash /share/rezeptimport-worker/codexinha-worker.sh >>/data/rezeptimport-worker.log 2>&1 </dev/null &
+   ```
+
+3. Starte Home Assistant neu. Öffne **Einstellungen → Geräte & Dienste → Integration hinzufügen → Rezeptimport**. Das Formular zeigt, ob CodexInHA installiert ist, läuft und sein Worker antwortet. Gib deine Mealie-Basis-URL ohne `/api` und den API-Token ein.
+4. Öffne **Rezeptimport** in der Seitenleiste. Das Panel ist für Home-Assistant-Administratoren verfügbar.
+
+Über **Neu konfigurieren** kannst du Mealie-URL und Token später ändern. Ein vorhandener Eintrag übernimmt beim Upgrade die Werte aus `/config/rezeptimport-mealie.local.json`, sofern die Datei gültig ist. Prüfe danach die Verbindung über den Importer, bevor du die alte Datei manuell entfernst. Sichere Home-Assistant-Konfiguration und Backups privat, da sie die Zugangsdaten enthalten können.
+
+## Zutatenkatalog
+
+Exportiere den Zutatenbestand deiner Mealie-Instanz und kopiere die Ausgabe nach `/share/rezeptimport-worker/mealie-zutaten.json`. Wiederhole den Export, wenn sich der Zutatenbestand ändert. Das Skript fragt den Token verdeckt ab oder liest ihn aus `MEALIE_API_TOKEN`.
+
+```sh
+python scripts/export_mealie_foods.py https://mealie.example.org
+```
+
+Einheiten und Utensilien werden direkt aus Mealie geladen. Bei mehreren Treffern kannst du den Eintrag anhand seiner Mealie-ID auswählen. Fehlende Utensilien können in der Vorschau zur Anlage ausgewählt werden.
+
+## Ein Rezept importieren
+
+1. Wähle bis zu sechs Fotos, sortiere die Seiten und tippe auf **Auslesen**.
+2. Prüfe Zutaten, Einheiten, Schritte, Zeiten und Nährwerte pro Portion. Die Vorschau unterscheidet Quellenangaben, Schätzwerte und manuell eingegebene Werte.
+3. Wähle das Titelbild. Der Importer kann das Gerichtsfoto aus der Vorlage entzerren oder ein separates Foto verwenden. **Schatten entfernen** sendet den gewählten Ausschnitt zur Retusche an CodexInHA. Vergleiche beide Fassungen, da die Retusche auch Farben und kleine Details verändern kann.
+4. Tippe auf **Neu in Mealie anlegen**. Der Importer ergänzt Herkunfts- und Benutzer-Tag. Bei einem vorübergehenden Fehler beim Bild-Upload kann derselbe Auftrag ohne zweites Rezept erneut abgeschickt werden.
+
+CodexInHA übermittelt Rezeptseiten und bei optionaler Retusche den Bildausschnitt an OpenAI. Die Originalfotos, Entwürfe und Bildfassungen liegen lokal in `/share/rezeptimport`. Der Mealie-Token bleibt bei der Home-Assistant-Integration.
+
+Bestätigte Importe werden nach 24 Stunden lokal bereinigt, offene oder fehlgeschlagene Aufträge nach sieben Tagen ohne Dateiänderung. Die Integration prüft die Fristen alle 15 Minuten. Laufende Worker-Aufträge bleiben erhalten. Die Fristen betreffen den lokalen Auftragsordner; das gespeicherte Mealie-Rezept behält sein Titelbild.
+
+## Tests und Kompatibilität
+
+GitHub Actions prüft bei Pushes und Pull Requests den Einrichtungsdialog, den Worker-Status, die Rezeptzuordnung, den Bild-Upload und Wiederholungsversuche mit künstlichen Daten. Der Workflow benötigt keine Zugangsdaten.
+
+```sh
+python -m pip install -r tests/requirements.txt
+python tests/check_setup.py
+python tests/check_recipe_routes.py
+python tests/check_recipe_import.py
+node --test tests/panel.test.cjs
+bash -n codexinha/codexinha-worker.sh
+```
+
+Vor einem Release prüfen wir zusätzlich mit einer separaten Home-Assistant- und Mealie-Instanz die Neueinrichtung, den Tokenwechsel und den vollständigen Ablauf vom Foto bis zum Rezeptbild. Dieser Test prüft auch den tatsächlichen Bildexport von CodexInHA. Richtwerte für die erste Veröffentlichung sind Home Assistant 2026.12, CodexInHA 0.5.0 und Mealie 3.31.0.
+
+[Änderungen](CHANGELOG.md) · [MIT-Lizenz](LICENSE)

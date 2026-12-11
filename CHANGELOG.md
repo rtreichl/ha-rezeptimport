@@ -1,0 +1,10 @@
+# Änderungen
+
+## 0.3.0 – Vorbereitung der ersten Veröffentlichung
+
+- Einrichtung über die Home-Assistant-Oberfläche mit Mealie-Verbindungstest, Tokenwechsel und Migration der bisherigen Zugangsdaten.
+- Prüfung von CodexInHA und des Rezept-Workers bei der Einrichtung, ohne KI-Aufruf.
+- Fotoimport mit bearbeitbarer Vorschau, Titelbild und optionaler Codex-Retusche.
+- Verknüpfte Zutaten, Einheiten und Utensilien, Auswahl bei mehrdeutigen Treffern, strukturierte Zeiten und Nährwerte sowie Herkunfts- und Benutzer-Tags.
+- Automatische Tests, Installationsanleitung und eigenes Integrationslogo.
+- Lokale Auftragsdateien werden nach erfolgreichem Import nach 24 Stunden bereinigt, sonst nach sieben Tagen ohne Dateiänderung.

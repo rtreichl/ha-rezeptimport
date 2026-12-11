@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+mealie-zutaten.json
+mealie-zutaten.local.json
+rezeptimport-mealie.local.json
+*.code-workspace
+*.vhdx
+*.avhdx

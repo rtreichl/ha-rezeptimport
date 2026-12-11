@@ -1,0 +1,769 @@
+class RezeptimportPanel extends HTMLElement {
+  constructor() {
+    super();
+    this.root = this.attachShadow({mode: "open"});
+    this.photos = [];
+    this.urls = [];
+    this.build();
+  }
+
+  set hass(value) {
+    this._hass = value;
+    if (!this.restored && this.isConnected) this.restore();
+  }
+
+  connectedCallback() {
+    if (this._hass) this.restore();
+  }
+
+  disconnectedCallback() {
+    clearTimeout(this.timer);
+    this.urls.forEach(URL.revokeObjectURL);
+    this.urls = [];
+    this.restored = false;
+  }
+
+  build() {
+    this.root.innerHTML = `
+      <style>
+        :host {display:block; min-height:100%; background:var(--primary-background-color); color:var(--primary-text-color)}
+        header {display:flex; align-items:center; gap:1rem; padding:.75rem 1rem; border-bottom:1px solid var(--divider-color)}
+        h1 {font-size:1.35rem; margin:0}
+        main {max-width:62rem; margin:0 auto; padding:1rem}
+        section {background:var(--card-background-color); border:1px solid var(--divider-color); border-radius:12px; padding:1rem; margin-bottom:1rem}
+        h2 {margin-top:0; font-size:1.15rem}
+        button {font:inherit; border:1px solid var(--divider-color); color:inherit; background:var(--card-background-color); border-radius:8px; padding:.5rem .75rem; cursor:pointer}
+        button.primary {background:var(--primary-color); color:var(--text-primary-color,white)}
+        button:disabled {opacity:.55; cursor:default}
+        .grid {display:grid; grid-template-columns:minmax(0,1.3fr) minmax(0,1fr); gap:1rem}
+        #pages {padding-left:1.5rem}
+        li {margin:.5rem 0; overflow-wrap:anywhere}
+        li button {margin-left:.3rem; padding:.3rem .5rem}
+        label {display:block; margin:.6rem 0}
+        label input,label textarea {display:block; box-sizing:border-box; width:100%; margin-top:.25rem; padding:.55rem; background:var(--primary-background-color); color:inherit; border:1px solid var(--divider-color); border-radius:5px; font:inherit}
+        textarea {min-height:4rem; resize:vertical}
+        fieldset {border:1px solid var(--divider-color); border-radius:8px; margin:.6rem 0}
+        .fields {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 .6rem}
+        .match {font-size:.85rem; color:var(--secondary-text-color); margin:.4rem 0}
+        summary {cursor:pointer}
+        .actions {display:flex; align-items:center; gap:.5rem; flex-wrap:wrap; margin:.65rem 0}
+        .image-editor {position:relative; margin:.5rem 0; touch-action:manipulation}
+        .image-editor img {margin:0}
+        .cover-comparison {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.55rem; align-items:start}
+        .cover-comparison > fieldset {min-width:0; padding:.4rem; margin:0}
+        .cover-comparison:has(> [hidden]) {grid-template-columns:1fr}
+        @media(max-width:850px) {.cover-comparison {grid-template-columns:1fr}}
+        .image-editor svg {position:absolute; inset:0; width:100%; height:100%; pointer-events:none}
+        select {font:inherit; max-width:100%; color:inherit; background:var(--primary-background-color)}
+        input[type=checkbox] {display:inline; width:auto; margin:0 .4rem 0 0}
+        img {display:block; width:100%; margin:.5rem 0; border-radius:6px}
+        [hidden] {display:none!important}
+        @media(max-width:700px){.grid{grid-template-columns:1fr}}
+      </style>
+      <header><ha-menu-button></ha-menu-button><h1>Rezeptimport</h1></header>
+      <main>
+        <section>
+          <h2>Rezeptfotos</h2>
+          <input id="photos" type="file" multiple accept="image/jpeg,image/png,image/webp">
+          <ol id="pages"></ol>
+          <button id="submit" class="primary" disabled>Auslesen</button>
+          <p id="status" role="status" aria-live="polite"></p>
+        </section>
+        <div class="grid" id="result" hidden>
+          <section><h2>Entwurf</h2><form id="form"></form></section>
+          <section id="original"><h2>Originalfotos</h2></section>
+        </div>
+      </main>`;
+    this.root.querySelector("#photos").addEventListener("change", (event) => {
+      this.photos.push(...Array.from(event.target.files).slice(0, 6 - this.photos.length));
+      event.target.value = "";
+      this.renderPages();
+    });
+    this.root.querySelector("#submit").addEventListener("click", () => this.submit());
+  }
+
+  status(message) {
+    this.root.querySelector("#status").textContent = message;
+  }
+
+  renderPages() {
+    const list = this.root.querySelector("#pages");
+    list.replaceChildren();
+    this.photos.forEach((photo, index) => {
+      const row = document.createElement("li");
+      row.textContent = photo.name;
+      [["Nach oben", -1], ["Nach unten", 1], ["Entfernen", 0]].forEach(([name, offset]) => {
+        const button = document.createElement("button");
+        button.textContent = name;
+        button.disabled = !!offset && !this.photos[index + offset];
+        button.addEventListener("click", () => {
+          if (offset) [this.photos[index], this.photos[index + offset]] =
+            [this.photos[index + offset], this.photos[index]];
+          else this.photos.splice(index, 1);
+          this.renderPages();
+        });
+        row.append(button);
+      });
+      list.append(row);
+    });
+    this.root.querySelector("#submit").disabled = this.busy || !this.photos.length;
+  }
+
+  async request(path, options = {}) {
+    const response = await this._hass.fetchWithAuth("/api/rezeptimport" + path, options);
+    if (!response.ok) throw new Error(await response.text() || response.status);
+    return response;
+  }
+
+  restore() {
+    if (this.restored) return;
+    this.restored = true;
+    const id = sessionStorage.getItem("rezeptimport-auftrag");
+    if (id) this.poll(id);
+  }
+
+  async submit() {
+    const body = new FormData();
+    this.photos.forEach(photo => body.append("foto", photo));
+    this.busy = true;
+    this.renderPages();
+    this.status("Fotos werden hochgeladen …");
+    try {
+      const {id} = await (await this.request("", {method: "POST", body})).json();
+      this.photos = [];
+      sessionStorage.setItem("rezeptimport-auftrag", id);
+      this.root.querySelector("#result").hidden = true;
+      this.poll(id);
+    } catch (error) {
+      this.busy = false;
+      this.renderPages();
+      this.status(error.message);
+    }
+  }
+
+  async poll(id) {
+    try {
+      const result = await (await this.request("/" + id)).json();
+      if (!this.isConnected) return;
+      if (result.status === "wartet" || result.status === "liest") {
+        this.busy = true;
+        this.renderPages();
+        this.status(result.status === "wartet" ? "Wartet auf CodexInHA …" : "Codex liest die Fotos aus …");
+        this.timer = setTimeout(() => this.poll(id), 2500);
+        return;
+      }
+      this.busy = false;
+      this.renderPages();
+      if (result.status === "fehler") this.status(result.meldung);
+      else {
+        this.status("Entwurf fertig.");
+        await this.showDraft(id, result);
+      }
+    } catch (error) {
+      this.busy = false;
+      this.renderPages();
+      this.status(error.message);
+    }
+  }
+
+  field(container, label, value, multiline = false, type = "text") {
+    const wrapper = document.createElement("label");
+    wrapper.textContent = label;
+    const input = document.createElement(multiline ? "textarea" : "input");
+    if (!multiline) input.type = type;
+    if (type === "number") input.step = "any";
+    input.value = value ?? "";
+    wrapper.append(input);
+    container.append(wrapper);
+    return input;
+  }
+
+  async showDraft(id, result) {
+    const {entwurf: draft, bilder} = result;
+    const catalogRequest = this.request(`/${id}/katalog`).then(response => response.json()).catch(() => null);
+    this.root.querySelector("#result").hidden = false;
+    const form = this.root.querySelector("#form");
+    form.replaceChildren();
+    const title = this.field(form, "Titel", draft.titel);
+    title.required = true;
+    const portions = this.field(form, "Portionen", draft.portionen, false, "number");
+    portions.min = "0.01";
+    const description = this.field(form, "Beschreibung", draft.beschreibung, true);
+    const timeFields = document.createElement("div");
+    timeFields.className = "fields";
+    form.append(timeFields);
+    const durations = Object.fromEntries(Object.entries({prepTime: "Vorbereitung", performTime: "Zubereitung / Garzeit", totalTime: "Gesamtzeit"})
+      .map(([field, label]) => {
+        const input = this.field(timeFields, label + " (Minuten)", draft.dauer?.[field], false, "number");
+        Object.assign(input, {min: "1", max: "525600", step: "1"});
+        return [field, input];
+      }));
+    const times = this.field(form, "Weitere Zeiten und Geräteeinstellungen", draft.zeiten.join("\n"), true);
+    const unitList = document.createElement("datalist");
+    unitList.id = "mealie-einheiten";
+    form.append(unitList);
+    let catalog = null;
+    const unitMatch = row => this.showUnitMatch(row, catalog);
+    const rows = draft.zutaten.map((item, index) => {
+      const row = document.createElement("fieldset");
+      const legend = document.createElement("legend");
+      legend.textContent = "Zutat " + (index + 1);
+      const fields = document.createElement("div");
+      fields.className = "fields";
+      row.append(legend, fields);
+      form.append(row);
+      const inputs = {
+        name: this.field(fields, "Zutat", item.name),
+        menge: this.field(fields, "Menge", item.menge, false, "number"),
+        einheit: this.field(fields, "Einheit", item.einheit),
+        gruppe: this.field(fields, "Gruppe", item.gruppe),
+        notiz: this.field(row, "Notiz", item.notiz),
+      };
+      const match = document.createElement("p");
+      match.className = "match";
+      const foodChoice = this.catalogSelect(row, "Mealie-Zutat auswählen");
+      const unitChoice = this.catalogSelect(row, "Mealie-Einheit auswählen");
+      row.append(match);
+      this.showMatch(match, item);
+      this.showChoices(foodChoice, item.mealie_food_candidates || [], item.mealie_food_choice);
+      inputs.name.addEventListener("input", () => {
+        foodChoice.value = "";
+        foodChoice.parentElement.hidden = true;
+        match.textContent = "Zuordnung wird beim Speichern geprüft.";
+      });
+      const unitStatus = document.createElement("p");
+      unitStatus.className = "match";
+      row.append(unitStatus);
+      inputs.einheit.setAttribute("list", unitList.id);
+      const fieldsRow = {...inputs, match, item, unitStatus, foodChoice, unitChoice};
+      this.showChoices(unitChoice, [], item.mealie_unit_choice);
+      inputs.einheit.addEventListener("input", () => {
+        unitChoice.value = "";
+        unitMatch(fieldsRow);
+      });
+      unitMatch(fieldsRow);
+      return fieldsRow;
+    });
+    const steps = this.field(form, "Schritte (ein Schritt pro Zeile)", draft.schritte.join("\n"), true);
+    const tools = this.field(form, "Utensilien (eins pro Zeile)", draft.utensilien.join("\n"), true);
+    const toolStatuses = document.createElement("div");
+    form.append(toolStatuses);
+    const approvedTools = new Set(draft.utensilien_anlegen || []);
+    const lines = input => input.value.split("\n").map(line => line.trim()).filter(Boolean);
+    const showTools = () => this.showToolMatches(toolStatuses, lines(tools), catalog, approvedTools);
+    tools.addEventListener("input", showTools);
+    showTools();
+    catalogRequest.then(result => {
+      if (!form.contains(unitList)) return;
+      catalog = result;
+      for (const unit of catalog?.units || []) {
+        const option = document.createElement("option");
+        option.value = unit.abbreviation || unit.name;
+        option.label = unit.name;
+        unitList.append(option);
+      }
+      rows.forEach(unitMatch);
+      showTools();
+    });
+    const source = this.field(form, "Ursprüngliche URL", draft.urspruengliche_url, false, "url");
+    const nutrition = this.nutritionFields(form, draft, portions, rows);
+    if (draft.pruefhinweise.length) {
+      const list = document.createElement("ul");
+      list.setAttribute("aria-label", "Prüfhinweise");
+      draft.pruefhinweise.forEach(note => {
+        const line = document.createElement("li");
+        line.textContent = note;
+        list.append(line);
+      });
+      form.append(list);
+    }
+    const cover = {token: draft.titelbild ?? null, busy: true, pending: false};
+    const save = document.createElement("button");
+    save.type = "submit";
+    save.className = "primary";
+    save.textContent = "Entwurf speichern";
+    const publish = document.createElement("button");
+    publish.type = "submit";
+    publish.textContent = "Neu in Mealie anlegen";
+    const feedback = document.createElement("p");
+    feedback.setAttribute("role", "status");
+    form.append(save, " ", publish, feedback);
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      const publishRequested = event.submitter === publish;
+      if (cover.busy || cover.pending) {
+        feedback.textContent = "Bereite das gewählte Titelbild auf oder verwerfe die Bildauswahl.";
+        return;
+      }
+      save.disabled = true;
+      publish.disabled = true;
+      feedback.textContent = publishRequested ? "Mealie wird geprüft …" : "Entwurf wird gespeichert …";
+      try {
+        const response = await this.request("/" + id, {method: "PUT", headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({titel: title.value.trim(), portionen: portions.value ? portions.valueAsNumber : null,
+            beschreibung: description.value, zeiten: lines(times), schritte: lines(steps), utensilien: lines(tools),
+            utensilien_anlegen: lines(tools).filter(name => approvedTools.has(name)),
+            dauer: Object.fromEntries(Object.entries(durations).filter(([, input]) => input.value)
+              .map(([field, input]) => [field, input.valueAsNumber])),
+            naehrwerte: Object.fromEntries(Object.entries(nutrition).filter(([, row]) => row.input.value)
+              .map(([field, row]) => [field, {wert: row.input.valueAsNumber, herkunft: row.source}])),
+            titelbild: cover.token,
+            urspruengliche_url: source.value || null, zutaten: rows.map(row => ({
+              name: row.name.value, menge: row.menge.value ? row.menge.valueAsNumber : null,
+              mealie_food_choice: row.foodChoice.value || null,
+              mealie_unit_choice: row.unitChoice.value || null,
+              mealie_originalname: row.name.value.trim() === row.item.name ? row.item.mealie_originalname : undefined,
+              einheit: row.einheit.value || null, gruppe: row.gruppe.value || null, notiz: row.notiz.value || null,
+            }))}),
+        });
+        const saved = await response.json();
+        saved.entwurf.zutaten.forEach((item, index) => {
+          rows[index].name.value = item.name;
+          rows[index].item = item;
+          this.showMatch(rows[index].match, item);
+          this.showChoices(rows[index].foodChoice, item.mealie_food_candidates || [], item.mealie_food_choice);
+        });
+        if (publishRequested) {
+          const result = await (await this.request(`/${id}/mealie?version=${saved.version}`, {method: "POST"})).json();
+          feedback.textContent = "In Mealie bestätigt: " + result.titel;
+          if (result.offene_utensilien?.length) {
+            feedback.textContent += " · Als Notiz übernommen: " + result.offene_utensilien;
+          }
+        } else feedback.textContent = "Entwurf in Home Assistant gespeichert.";
+      } catch (error) {
+        feedback.textContent = error.message;
+      } finally {
+        save.disabled = false;
+        publish.disabled = false;
+      }
+    };
+    const original = this.root.querySelector("#original");
+    original.replaceChildren();
+    this.urls.forEach(URL.revokeObjectURL);
+    this.urls = [];
+    await this.coverEditor(original, id, bilder, draft.bildvorschlag, cover, Object.hasOwn(draft, "titelbild"));
+  }
+
+  catalogMatch(value, entries, variants, labels) {
+    const normalize = text => text.trim().toLowerCase().normalize("NFC").replace(/\s+/g, " ").replace(/\.+$/, "");
+    const needle = normalize(value);
+    const group = variants.find(group => group.includes(needle)) || [needle];
+    const matches = entries.filter(entry => labels(entry).some(label => label && group.includes(normalize(label))));
+    if (matches.length <= 1) return matches;
+    const exact = matches.filter(entry => normalize(labels(entry)[0]) === needle);
+    return exact.length === 1 ? exact : matches;
+  }
+
+  catalogSelect(container, label) {
+    const wrapper = document.createElement("label");
+    wrapper.textContent = label + " ";
+    const select = document.createElement("select");
+    wrapper.append(select);
+    container.append(wrapper);
+    wrapper.hidden = true;
+    return select;
+  }
+
+  showChoices(select, candidates, selected) {
+    const options = [new Option("Bitte auswählen", "")];
+    for (const entry of candidates) {
+      options.push(new Option(entry.name + " · " + entry.id, entry.id));
+    }
+    if (selected && !candidates.some(entry => entry.id === selected)) {
+      options.push(new Option("Auswahl nicht verfügbar · " + selected, selected));
+    }
+    select.replaceChildren(...options);
+    select.value = selected || "";
+    select.parentElement.hidden = candidates.length < 2 && !selected;
+  }
+
+  showUnitMatch(row, catalog) {
+    const value = row.einheit.value.trim();
+    const matches = value && catalog ? this.catalogMatch(value, catalog.units, catalog.unit_variants, unit =>
+      [unit.name, unit.pluralName, unit.abbreviation, unit.pluralAbbreviation, ...(unit.aliases || []).map(alias => alias.name)]) : [];
+    const selection = row.unitChoice.value;
+    this.showChoices(row.unitChoice, matches, selection);
+    row.unitStatus.textContent = !value ? "" : !catalog ? "Mealie-Einheiten noch nicht verfügbar." :
+      matches.length === 1 ? "Mealie-Einheit · " + matches[0].name :
+      matches.length ? "Einheit mehrdeutig. Bitte prüfen." : "Einheit fehlt in Mealie. Bitte prüfen.";
+  }
+
+  showToolMatches(container, names, catalog, approvedTools) {
+    container.replaceChildren();
+    for (const name of new Set(names)) {
+      const row = document.createElement("label");
+      row.className = "match";
+      const matches = catalog ? this.catalogMatch(name, catalog.tools, catalog.tool_variants, tool => [tool]) : [];
+      if (catalog && !matches.length) {
+        const input = document.createElement("input");
+        input.type = "checkbox";
+        input.checked = approvedTools.has(name);
+        input.onchange = () => input.checked ? approvedTools.add(name) : approvedTools.delete(name);
+        row.append(input, "In Mealie anlegen: " + name);
+      } else {
+        row.textContent = !catalog ? "Utensilienkatalog noch nicht verfügbar." :
+          matches.length === 1 ? "Mealie-Utensil · " + matches[0] : "Mehrdeutige Zuordnung · " + name;
+      }
+      container.append(row);
+    }
+  }
+
+  nutritionFields(form, draft, portions, ingredients) {
+    const fields = {
+      calories: ["Kalorien", "kcal"], carbohydrateContent: ["Kohlenhydrate", "g"],
+      cholesterolContent: ["Cholesterin", "mg"], fatContent: ["Fett", "g"],
+      fiberContent: ["Ballaststoffe", "g"], proteinContent: ["Eiweiß", "g"],
+      saturatedFatContent: ["Gesättigte Fettsäuren", "g"], sodiumContent: ["Natrium", "mg"],
+      sugarContent: ["Zucker", "g"], transFatContent: ["Trans-Fettsäuren", "g"],
+      unsaturatedFatContent: ["Ungesättigte Fettsäuren", "g"],
+    };
+    const fieldset = document.createElement("fieldset");
+    const legend = document.createElement("legend");
+    legend.textContent = "Nährwerte pro Portion";
+    const grid = document.createElement("div");
+    grid.className = "fields";
+    fieldset.append(legend, grid);
+    form.append(fieldset);
+    const rows = Object.fromEntries(Object.entries(fields).map(([field, [label, unit]]) => {
+      const existing = draft.naehrwerte?.[field];
+      const input = this.field(grid, label + " (" + unit + ")", existing?.wert, false, "number");
+      input.min = "0";
+      input.max = "1000000";
+      const source = document.createElement("small");
+      source.className = "match";
+      input.after(source);
+      const row = {input, source: existing?.herkunft || "manuell"};
+      const showSource = () => {
+        source.textContent = !input.value ? "" :
+          {quelle: "Aus der Vorlage", "geschätzt": "Schätzwert", manuell: "Manuell"}[row.source] || "";
+      };
+      showSource();
+      input.addEventListener("input", () => {
+        row.source = "manuell";
+        showSource();
+      });
+      return [field, row];
+    }));
+    const hint = document.createElement("p");
+    hint.className = "match";
+    hint.setAttribute("role", "status");
+    fieldset.append(hint);
+    const checkValues = () => {
+      hint.textContent = "Bitte die Nährwerte pro Portion nach der Änderung kontrollieren.";
+    };
+    portions.addEventListener("change", checkValues);
+    ingredients.forEach(ingredient => {
+      [ingredient.name, ingredient.menge, ingredient.einheit, ingredient.notiz].forEach(input =>
+        input.addEventListener("change", checkValues));
+    });
+    if (draft.quellnaehrwerte?.length) {
+      const details = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = "Angaben auf der Vorlage";
+      const text = document.createElement("p");
+      text.textContent = draft.quellnaehrwerte.map(row => [row.feld, row.wert, row.bezug].join(" ")).join(" · ");
+      details.append(summary, text);
+      fieldset.append(details);
+    }
+    return rows;
+  }
+
+  async coverEditor(container, id, pages, suggestion, cover, hasSavedChoice) {
+    const title = document.createElement("h2");
+    title.textContent = "Rezeptbild";
+    const label = document.createElement("label");
+    label.textContent = "Originalseite ";
+    const select = document.createElement("select");
+    label.append(select);
+    pages.forEach((name, index) => {
+      const option = document.createElement("option");
+      option.value = name;
+      option.textContent = "Seite " + (index + 1);
+      select.append(option);
+    });
+    if (pages[suggestion?.seite - 1]) select.value = pages[suggestion.seite - 1];
+    const separate = this.field(container, "Separates Gerichtsfoto", "", false, "file");
+    separate.accept = "image/jpeg,image/png,image/webp";
+    container.prepend(title);
+    const feedback = document.createElement("p");
+    feedback.setAttribute("role", "status");
+    const preview = document.createElement("img");
+    preview.alt = "Bisheriger aufbereiteter Ausschnitt";
+    preview.hidden = true;
+    const sourceTitle = document.createElement("h3");
+    sourceTitle.textContent = "Original";
+    const editor = document.createElement("div");
+    editor.className = "image-editor";
+    const photo = document.createElement("img");
+    photo.alt = "Rezeptseite für die Auswahl des Bildausschnitts";
+    const overlay = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    overlay.setAttribute("viewBox", "0 0 100 100");
+    overlay.setAttribute("preserveAspectRatio", "none");
+    overlay.setAttribute("aria-hidden", "true");
+    editor.append(photo, overlay);
+    const actions = document.createElement("div");
+    actions.className = "actions";
+    const adjust = document.createElement("button");
+    adjust.textContent = "Vier Ecken markieren";
+    const rotate = document.createElement("button");
+    rotate.textContent = "90° drehen";
+    const apply = document.createElement("button");
+    apply.textContent = "Bild aufbereiten";
+    const remove = document.createElement("button");
+    remove.textContent = "Ohne Titelbild";
+    actions.append(adjust, rotate, apply, remove);
+    const retouch = document.createElement("button");
+    retouch.textContent = "Schatten entfernen";
+    const comparison = document.createElement("fieldset");
+    comparison.hidden = true;
+    const comparisonTitle = document.createElement("legend");
+    comparisonTitle.textContent = "Retuschierte Fassung";
+    comparison.append(comparisonTitle);
+    const edited = document.createElement("img");
+    edited.alt = "Mit Codex retuschiertes Titelbild";
+    const choose = document.createElement("button");
+    choose.textContent = "Retusche als Titelbild wählen";
+    comparison.append(edited, choose);
+    const originalChoice = document.createElement("button");
+    originalChoice.textContent = "Bisherigen Ausschnitt wählen";
+    const base = document.createElement("fieldset");
+    const baseTitle = document.createElement("legend");
+    baseTitle.textContent = "Bisheriger Ausschnitt";
+    base.append(baseTitle, preview, originalChoice);
+    base.hidden = true;
+    const versions = document.createElement("div");
+    versions.className = "cover-comparison";
+    versions.append(base, comparison);
+    container.append(feedback, versions, retouch, sourceTitle, label, editor, actions);
+
+    const fullFrame = [[0, 0], [1, 0], [1, 1], [0, 1]];
+    let corners = [];
+    let rotation = 0;
+    let selecting = false;
+    let originalURL;
+    let previewURL;
+    let editedURL;
+    let baseToken;
+    let editedToken;
+    const cornerNames = ["oben links", "oben rechts", "unten rechts", "unten links"];
+    const showCorners = () => {
+      overlay.replaceChildren();
+      if (corners.length > 1) {
+        const polygon = document.createElementNS(overlay.namespaceURI, corners.length === 4 ? "polygon" : "polyline");
+        polygon.setAttribute("points", corners.map(([x, y]) => [x * 100, y * 100].join(",")).join(" "));
+        polygon.setAttribute("fill", "none");
+        polygon.setAttribute("stroke", "#35e7f7");
+        polygon.setAttribute("stroke-width", ".65");
+        overlay.append(polygon);
+      }
+      for (const [x, y] of corners) {
+        const point = document.createElementNS(overlay.namespaceURI, "ellipse");
+        point.setAttribute("cx", x * 100);
+        point.setAttribute("cy", y * 100);
+        point.setAttribute("rx", "1.1");
+        point.setAttribute("ry", "1.1");
+        point.setAttribute("fill", "#35e7f7");
+        overlay.append(point);
+      }
+    };
+    const showButtons = () => {
+      retouch.disabled = cover.busy || !baseToken || cover.pending;
+      choose.disabled = cover.busy || cover.token === editedToken;
+      originalChoice.hidden = comparison.hidden;
+      originalChoice.disabled = cover.busy || cover.token === baseToken;
+      adjust.disabled = cover.busy || !photo.getAttribute("src");
+      rotate.disabled = cover.busy || corners.length !== 4;
+      apply.disabled = cover.busy || corners.length !== 4;
+      separate.disabled = cover.busy;
+      select.disabled = cover.busy;
+      remove.disabled = cover.busy || (!cover.pending && !cover.token);
+    };
+    const loadImage = async (target, path, previous) => {
+      const response = await this.request("/" + id + "/" + path);
+      const blob = await response.blob();
+      if (!target.isConnected) return;
+      const url = URL.createObjectURL(blob);
+      if (previous) {
+        URL.revokeObjectURL(previous);
+        this.urls = this.urls.filter(item => item !== previous);
+      }
+      this.urls.push(url);
+      target.src = url;
+      return url;
+    };
+    const prepare = async (options) => {
+      cover.busy = true;
+      showButtons();
+      feedback.textContent = "Bild wird aufbereitet …";
+      try {
+        const result = await (await this.request("/" + id + "/titelbild", options)).json();
+        previewURL = await loadImage(preview, result.titelbild, previewURL);
+        preview.hidden = false;
+        base.hidden = false;
+        cover.token = result.titelbild;
+        baseToken = cover.token;
+        comparison.hidden = true;
+        cover.pending = false;
+        feedback.textContent = result.hinweis || "Aufbereitetes Bild ausgewählt.";
+      } catch (error) {
+        feedback.textContent = error.message;
+      } finally {
+        cover.busy = false;
+        showButtons();
+      }
+    };
+    const preparePage = () => prepare({
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({seite: select.value, ecken: corners, drehung: rotation}),
+    });
+    const setPage = async (initial) => {
+      cover.busy = true;
+      showButtons();
+      selecting = false;
+      editor.style.cursor = "";
+      const goodPoint = point => Array.isArray(point) && point.length === 2 &&
+        point.every(value => Number.isFinite(value) && value >= 0 && value <= 1);
+      const proposed = [suggestion?.oben_links, suggestion?.oben_rechts, suggestion?.unten_rechts, suggestion?.unten_links];
+      const hasSuggestion = pages[suggestion?.seite - 1] === select.value && proposed.every(goodPoint);
+      corners = hasSuggestion ? proposed : fullFrame;
+      rotation = hasSuggestion && [0, 90, 180, 270].includes(suggestion.drehung) ? suggestion.drehung : 0;
+      try {
+        photo.removeAttribute("src");
+        originalURL = await loadImage(photo, select.value + "-vorschau", originalURL);
+        showCorners();
+        if (initial && !hasSavedChoice && hasSuggestion) {
+          cover.pending = true;
+          await preparePage();
+          if (!cover.token) cover.pending = false;
+        } else if (initial && !cover.token) {
+          feedback.textContent = "Wenn ein Gerichtsfoto vorhanden ist, markiere seine vier Ecken.";
+        } else if (!initial) {
+          feedback.textContent = "Markiere die vier Ecken auf dieser Seite und bereite das Bild auf.";
+        }
+      } catch (error) {
+        feedback.textContent = error.message;
+      } finally {
+        cover.busy = false;
+        showButtons();
+      }
+    };
+    choose.onclick = () => {
+      cover.token = editedToken;
+      feedback.textContent = "Retuschiertes Titelbild ausgewählt.";
+      showButtons();
+    };
+    originalChoice.onclick = () => {
+      cover.token = baseToken;
+      feedback.textContent = "Bisheriger Ausschnitt ausgewählt.";
+      showButtons();
+    };
+    retouch.onclick = async () => {
+      cover.busy = true;
+      showButtons();
+      feedback.textContent = "Codex bearbeitet das Bild …";
+      const path = "/" + id + "/retusche-" + baseToken;
+      try {
+        let result = await (await this.request(path, {method: "POST"})).json();
+        const deadline = Date.now() + 610000;
+        while (result.status === "wartet" || result.status === "liest") {
+          if (Date.now() >= deadline) throw new Error("Die Bildretusche hat das Zeitlimit erreicht.");
+          await new Promise(resolve => setTimeout(resolve, 2500));
+          if (!retouch.isConnected) return;
+          result = await (await this.request(path)).json();
+        }
+        if (result.status !== "fertig") throw new Error(result.meldung || "Bildretusche fehlgeschlagen.");
+        editedURL = await loadImage(edited, result.titelbild, editedURL);
+        editedToken = result.titelbild;
+        comparison.hidden = false;
+        feedback.textContent = "Vergleiche beide Fassungen und wähle das Titelbild.";
+      } catch (error) {
+        feedback.textContent = error.message;
+      } finally {
+        cover.busy = false;
+        showButtons();
+      }
+    };
+    select.onchange = () => setPage(false);
+    adjust.onclick = () => {
+      corners = [];
+      selecting = true;
+      cover.pending = true;
+      editor.style.cursor = "crosshair";
+      feedback.textContent = "Erste Ecke markieren · oben links";
+      showCorners();
+      showButtons();
+    };
+    editor.onclick = (event) => {
+      if (!selecting || cover.busy) return;
+      const rect = photo.getBoundingClientRect();
+      corners.push([(event.clientX - rect.left) / rect.width, (event.clientY - rect.top) / rect.height]
+        .map(value => Math.max(0, Math.min(1, value))));
+      selecting = corners.length < 4;
+      feedback.textContent = selecting ? "Nächste Ecke markieren · " + cornerNames[corners.length] :
+        "Ausschnitt gewählt. Bereite das Bild für die Vorschau auf.";
+      if (!selecting) editor.style.cursor = "";
+      showCorners();
+      showButtons();
+    };
+    rotate.onclick = () => {
+      rotation = (rotation + 90) % 360;
+      cover.pending = true;
+      preparePage();
+    };
+    apply.onclick = () => {
+      cover.pending = true;
+      preparePage();
+    };
+    remove.onclick = () => {
+      selecting = false;
+      editor.style.cursor = "";
+      preview.hidden = true;
+      base.hidden = true;
+      cover.token = null;
+      baseToken = null;
+      comparison.hidden = true;
+      cover.pending = false;
+      feedback.textContent = "Kein Titelbild ausgewählt.";
+      showButtons();
+    };
+    separate.onchange = async () => {
+      const [file] = separate.files;
+      if (!file) return;
+      const body = new FormData();
+      body.append("foto", file);
+      cover.pending = true;
+      await prepare({method: "POST", body});
+      separate.value = "";
+    };
+    cover.busy = true;
+    showButtons();
+    if (cover.token) {
+      try {
+        previewURL = await loadImage(preview, cover.token, previewURL);
+        baseToken = cover.token;
+        preview.hidden = false;
+        base.hidden = false;
+      } catch (error) {
+        feedback.textContent = error.message;
+      }
+    }
+    await setPage(true);
+  }
+
+  showMatch(node, item) {
+    const alias = item.mealie_originalname;
+    if (item.mealie_status === "katalog_fehlt") {
+      node.textContent = "Mealie-Zutatenliste fehlt oder ist derzeit nicht lesbar.";
+      return;
+    }
+    node.textContent = item.mealie_food_id
+      ? "Mealie verknüpft" + (alias && alias !== item.name ? " · erkannt als „" + alias + "“" : "")
+      : item.mealie_status === "mehrdeutig" ? "Mealie-Zuordnung mehrdeutig"
+      : item.mealie_status === "auswahl_fehlt" ? "Gewählte Mealie-Zutat fehlt. Bitte Auswahl aktualisieren."
+      : "Keine eindeutige Mealie-Zuordnung";
+  }
+}
+
+if (!customElements.get("rezeptimport-panel")) {
+  customElements.define("rezeptimport-panel", RezeptimportPanel);
+}
