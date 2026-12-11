@@ -4,6 +4,10 @@
 
 Fotografiere ein Rezept, prüfe den bearbeitbaren Entwurf in Home Assistant und speichere ihn in Mealie. CodexInHA liest Rezeptseiten aus. Der Importer verknüpft Zutaten, Einheiten und Utensilien mit deinem Mealie-Katalog und speichert Zeiten, Nährwerte und das gewählte Titelbild in den vorgesehenen Rezeptfeldern.
 
+<!-- ha-marketplace:exclude-start -->
+[![Rezeptimport im Home Assistant Marketplace öffnen](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=rtreichl&repository=ha-rezeptimport&category=integration)
+<!-- ha-marketplace:exclude-end -->
+
 ## Voraussetzungen
 
 - Home Assistant OS ab 2026.12 mit der App [CodexInHA](https://github.com/LayerTM/CodexInHA#installation).
