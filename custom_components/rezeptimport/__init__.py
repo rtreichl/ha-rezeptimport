@@ -24,11 +24,12 @@ from PIL import Image, UnidentifiedImageError
 
 from .cover import FULL_FRAME, preview_source, restore_photo
 from .draft_fields import NUTRIENTS, TIME_LABELS, TOOL_VARIANTS, UNIT_VARIANTS, display_draft, valid_number
-from .ingredients import link_ingredients
+from .ingredients import catalog as index_foods, link_ingredients
 from .mealie import ImportErrorMessage, Mealie, load_settings, publish
 from .worker_files import install_worker_files
 
 DOMAIN = "rezeptimport"
+FOOD_CATALOG = "rezeptimport_food_catalog"
 QUEUE = Path("/share/rezeptimport")
 MAX_PHOTO = 12 * 1024 * 1024
 MAX_PAGES = 6
@@ -143,7 +144,7 @@ def read_job(job_id, owner):
     return job, order
 
 
-def job_status(job_id, owner):
+def job_status(job_id, owner, food_catalog=None):
     job, order = read_job(job_id, owner)
     if (path := job / "status.json").exists():
         state = json.loads(path.read_text(encoding="utf-8"))
@@ -152,7 +153,8 @@ def job_status(job_id, owner):
     if state["status"] in ("wartet", "liest") and time.time() - order["created"] > 600:
         state = {"status": "fehler", "meldung": "Kein Ergebnis von CodexInHA. Prüfe, ob der Rezept-Worker läuft."}
     if state["status"] == "fertig":
-        state["entwurf"] = display_draft(link_ingredients(json.loads((job / "entwurf.json").read_text(encoding="utf-8"))))
+        draft = json.loads((job / "entwurf.json").read_text(encoding="utf-8"))
+        state["entwurf"] = display_draft(link_ingredients(draft, food_catalog))
     state["bilder"] = order["bilder"]
     return state
 
@@ -286,7 +288,7 @@ class RezeptView(HomeAssistantView):
             return self.json(status, status_code=202)
         if job_id and photo == "titelbild":
             job, order = await hass.async_add_executor_job(read_job, job_id, user.id)
-            state = await hass.async_add_executor_job(job_status, job_id, user.id)
+            state = await hass.async_add_executor_job(job_status, job_id, user.id, hass.data.get(FOOD_CATALOG))
             if state["status"] != "fertig":
                 raise web.HTTPConflict(text="Der Entwurf ist noch nicht fertig.")
             if request.content_type.startswith("multipart/"):
@@ -324,7 +326,7 @@ class RezeptView(HomeAssistantView):
         if job_id and photo == "mealie":
             lock = hass.data[DOMAIN]
             async with lock:
-                state = await hass.async_add_executor_job(job_status, job_id, user.id)
+                state = await hass.async_add_executor_job(job_status, job_id, user.id, hass.data.get(FOOD_CATALOG))
                 if state["status"] != "fertig":
                     raise web.HTTPConflict(text="Der Entwurf ist noch nicht fertig.")
                 if request.query.get("version") != draft_revision(state["entwurf"]):
@@ -397,7 +399,9 @@ class RezeptView(HomeAssistantView):
             if photo not in order["bilder"]:
                 raise web.HTTPNotFound()
             return web.FileResponse(job / photo, headers={"Cache-Control": "private, no-store"})
-        return self.json(await hass.async_add_executor_job(job_status, job_id, user.id))
+        return self.json(await hass.async_add_executor_job(
+            job_status, job_id, user.id, hass.data.get(FOOD_CATALOG)
+        ))
 
     async def put(self, request, job_id=None, photo=None):
         hass, user = self.context(request)
@@ -418,13 +422,14 @@ class RezeptView(HomeAssistantView):
         editable = ("titel", "beschreibung", "portionen", "dauer", "zeiten", "zutaten", "schritte",
                     "utensilien", "utensilien_anlegen", "urspruengliche_url", "naehrwerte", "titelbild")
         async with hass.data[DOMAIN]:
-            state = await hass.async_add_executor_job(job_status, job_id, user.id)
+            food_catalog = hass.data.get(FOOD_CATALOG)
+            state = await hass.async_add_executor_job(job_status, job_id, user.id, food_catalog)
             if state["status"] != "fertig":
                 raise web.HTTPConflict(text="Der Entwurf ist noch nicht fertig.")
             changes = {name: draft[name] for name in editable if name in draft}
             draft = {**state["entwurf"], **changes}
             await hass.async_add_executor_job(validate_draft, job, draft)
-            draft = await hass.async_add_executor_job(link_ingredients, draft)
+            draft = await hass.async_add_executor_job(link_ingredients, draft, food_catalog)
             await hass.async_add_executor_job(write_json, job / "entwurf.json", draft)
         return self.json({"gespeichert": True, "entwurf": draft, "version": draft_revision(display_draft(draft))})
 
@@ -464,16 +469,40 @@ async def async_setup_entry(hass, entry):
         module_url="/api/rezeptimport-panel.js?v=7", require_admin=True,
     )
     lock = hass.data[DOMAIN] = asyncio.Lock()
+    last_food_sync = None
+    sync_failed = False
+
+    async def refresh_foods(_now=None):
+        nonlocal last_food_sync, sync_failed
+        if last_food_sync is not None and time.monotonic() - last_food_sync < 3600:
+            return
+        try:
+            api = Mealie(async_get_clientsession(hass), entry.data["url"], entry.data["token"])
+            rows = await api.foods()
+            food_catalog = await hass.async_add_executor_job(index_foods, rows)
+        except (ImportErrorMessage, TypeError, ValueError):
+            if not sync_failed:
+                _LOGGER.warning("Mealie-Zutatenkatalog konnte nicht aktualisiert werden. Neuer Versuch in fünf Minuten")
+            sync_failed = True
+            return
+        if hass.data.get(DOMAIN) is lock:
+            hass.data[FOOD_CATALOG] = food_catalog
+            last_food_sync = time.monotonic()
+            sync_failed = False
 
     async def cleanup(_now):
         async with lock:
             await hass.async_add_executor_job(clean_queue, QUEUE, time.time())
 
     entry.async_on_unload(async_track_time_interval(hass, cleanup, timedelta(minutes=15)))
+    if {"url", "token"} <= entry.data.keys():
+        await refresh_foods()
+        entry.async_on_unload(async_track_time_interval(hass, refresh_foods, timedelta(minutes=5)))
     return True
 
 
 async def async_unload_entry(hass, entry):
     hass.data[DOMAIN] = False
+    hass.data.pop(FOOD_CATALOG, None)
     frontend.async_remove_panel(hass, DOMAIN)
     return True

@@ -79,6 +79,22 @@ class Mealie:
         units, tools = await asyncio.gather(self.entries("/units"), self.entries("/organizers/tools"))
         return {"units": units, "tools": tools}
 
+    async def foods(self):
+        """Return a complete catalog using Mealie's unpaginated list option."""
+        try:
+            result = await self.request("GET", "/foods", params={"page": 1, "perPage": -1, "orderBy": "id"})
+            rows = [
+                (item["id"], item["name"], item.get("pluralName"),
+                 [alias["name"] for alias in item.get("aliases") or []])
+                for item in result["items"]
+            ]
+            if (len(rows) != result["total"] or len({row[0] for row in rows}) != len(rows)
+                    or any(not isinstance(food_id, str) or not isinstance(name, str) for food_id, name, _, _ in rows)):
+                raise ValueError("Incomplete food catalog")
+            return rows
+        except (AttributeError, KeyError, TypeError, ValueError) as err:
+            raise ImportErrorMessage("Der Mealie-Zutatenkatalog konnte nicht vollständig gelesen werden.") from err
+
     async def ensure_organizer(self, path, name, catalog, *, tool=False):
         for entry in catalog:
             if key(entry["name"]) == key(name):

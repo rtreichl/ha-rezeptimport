@@ -1,13 +1,8 @@
 """Match recipe ingredients to existing Mealie foods."""
 
-import json
-from pathlib import Path
 import re
 import unicodedata
 from collections import defaultdict
-from functools import lru_cache
-
-CATALOG = Path("/share/rezeptimport-worker/mealie-zutaten.json")
 VARIANTS = {
     "ei": "eier",
     "zitrone": "zitronen",
@@ -25,12 +20,11 @@ def key(name):
     return " ".join(unicodedata.normalize("NFC", name).casefold().split())
 
 
-@lru_cache(maxsize=1)
-def catalog(version):
+def catalog(rows):
     foods = {}
     names = defaultdict(set)
     alternatives = defaultdict(set)
-    for food_id, name, plural, aliases in json.loads(CATALOG.read_text(encoding="utf-8")):
+    for food_id, name, plural, aliases in rows:
         foods[food_id] = name
         names[key(name)].add(food_id)
         for variant in (plural, *aliases):
@@ -43,12 +37,8 @@ def catalog(version):
     return foods, names, alternatives
 
 
-def link_ingredients(draft):
-    try:
-        info = CATALOG.stat()
-        foods, names, alternatives = catalog((info.st_ino, info.st_mtime_ns, info.st_size))
-    except (OSError, ValueError, TypeError):
-        foods, names, alternatives = {}, {}, {}
+def link_ingredients(draft, food_catalog=None):
+    foods, names, alternatives = food_catalog if food_catalog is not None else ({}, {}, {})
     for item in draft["zutaten"]:
         original = item["name"].strip()
         variant = key(original)
@@ -60,7 +50,7 @@ def link_ingredients(draft):
             for food_id in sorted(matches, key=lambda food_id: (foods[food_id], food_id))
         ] if len(matches) > 1 else []
         item["mealie_food_id"] = None
-        item["mealie_status"] = "mehrdeutig" if matches else "offen" if foods else "katalog_fehlt"
+        item["mealie_status"] = "mehrdeutig" if matches else "offen" if food_catalog is not None else "katalog_fehlt"
         choice = item.get("mealie_food_choice")
         if choice and choice not in matches:
             item["mealie_status"] = "auswahl_fehlt"

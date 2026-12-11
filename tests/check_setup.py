@@ -62,7 +62,7 @@ async def check_worker_setup(root):
     module.install_worker_files = lambda: install_worker_files(destination)
     module.panel_custom = SimpleNamespace(async_register_panel=register_panel)
     hass = SimpleNamespace(data={}, async_add_executor_job=execute)
-    entry = SimpleNamespace(async_on_unload=lambda callback: None)
+    entry = SimpleNamespace(data={}, async_on_unload=lambda callback: None)
 
     assert await module.async_setup_entry(hass, entry)
     for name in WORKER_FILES:
@@ -139,6 +139,44 @@ async def check_codex_setup(root, flow):
     assert (await flow.async_step_user(settings))["data"]["token"] == "my-test"
 
 
+async def check_food_sync(root):
+    module.install_worker_files = lambda: install_worker_files(root / "food-sync-worker")
+    hass = SimpleNamespace(data={}, async_add_executor_job=execute)
+    entry = SimpleNamespace(data={"url": "http://mealie.example", "token": "test-token"},
+                            async_on_unload=lambda callback: None)
+    callbacks = {}
+    module.async_track_time_interval = lambda hass, callback, interval: callbacks.update({interval: callback})
+    original_request = module.Mealie.request
+    names = ["Eier", "Kartoffeln"]
+    now = 0
+    module.time = SimpleNamespace(monotonic=lambda: now)
+
+    async def request(api, method, path, *, params):
+        assert api.base == entry.data["url"] and api.headers["Authorization"] == "Bearer test-token"
+        assert (method, path, params) == ("GET", "/foods", {"page": 1, "perPage": -1, "orderBy": "id"})
+        return {"items": [{"id": name, "name": name, "aliases": [{"name": "Erdäpfel"}] if name == "Kartoffeln" else []}
+                          for name in names], "total": len(names) or 1}
+
+    module.Mealie.request = request
+    try:
+        assert await module.async_setup_entry(hass, entry)
+        first = hass.data[module.FOOD_CATALOG]
+        assert module.link_ingredients({"zutaten": [{"name": "Ei"}]}, first)["zutaten"][0]["mealie_food_id"] == "Eier"
+        assert module.link_ingredients({"zutaten": [{"name": "Erdäpfel"}]}, first)["zutaten"][0]["mealie_food_id"] == "Kartoffeln"
+        refresh = callbacks[module.timedelta(minutes=5)]
+        names.clear()
+        now = 3600
+        await refresh(None)
+        assert hass.data[module.FOOD_CATALOG] is first
+        names.append("Zwiebeln")
+        now += 300
+        await refresh(None)
+        assert set(hass.data[module.FOOD_CATALOG][0]) == {"Zwiebeln"}
+    finally:
+        module.Mealie.request = original_request
+        module.time = time
+
+
 async def run():
     config_flow.Mealie = FakeMealie
     flow = config_flow.RezeptimportConfigFlow()
@@ -173,7 +211,8 @@ async def run():
         assert entry.data["token"] == "legacy" and entry.version == 2
         await check_worker_setup(root)
         await check_codex_setup(root, flow)
-    print("Setup, reconfiguration, migration, bundled worker updates and automatic CodexInHA setup passed.")
+        await check_food_sync(root)
+    print("Setup, automatic CodexInHA setup and Mealie catalog synchronization passed.")
 
 
 if __name__ == "__main__":
