@@ -14,13 +14,14 @@ Fotografiere ein Rezept, prüfe den bearbeitbaren Entwurf in Home Assistant und 
 
 1. Öffne **Einstellungen → Marketplace → Aus Link hinzufügen** und verwende `https://github.com/rtreichl/ha-rezeptimport`. Wähle **Integration** und installiere **Rezeptimport**. Alternativ kopiere `custom_components/rezeptimport/` nach `/config/custom_components/`.
 2. Starte Home Assistant neu. Öffne **Einstellungen → Geräte & Dienste → Integration hinzufügen → Rezeptimport** und gib deine Mealie-Basis-URL ohne `/api` und den API-Token ein. Das Formular zeigt den Status von CodexInHA und des Workers. Beim Speichern legt Rezeptimport das Worker-Skript und sein Schema automatisch in `/share/rezeptimport-worker/` ab.
-3. Ergänze bei der Ersteinrichtung diesen Eintrag in den bestehenden `init_commands` von CodexInHA und starte die App neu.
+3. Aktiviere im gleichen Formular **CodexInHA-Worker einrichten**. Beim Speichern ergänzt Rezeptimport den Startbefehl in CodexInHA, startet die App bei Bedarf und wartet auf den Worker. Melde dich anschließend in CodexInHA an, falls die App noch keine aktive Codex-Anmeldung hat.
+4. Öffne **Rezeptimport** in der Seitenleiste. Das Panel ist für Home-Assistant-Administratoren verfügbar.
+
+Zur manuellen Einrichtung lässt du die Option im Formular aus und ergänzt diesen Befehl in den bestehenden `init_commands` von CodexInHA. Starte die App danach neu.
 
    ```sh
    nohup bash /share/rezeptimport-worker/codexinha-worker.sh >>/data/rezeptimport-worker.log 2>&1 </dev/null &
    ```
-
-4. Öffne **Rezeptimport** in der Seitenleiste. Das Panel ist für Home-Assistant-Administratoren verfügbar.
 
 Beim Update aktualisiert Rezeptimport seine Worker-Dateien beim nächsten Start von Home Assistant. Starte CodexInHA danach neu, damit der Worker die neue Skriptversion lädt. Ein vorhandener Eintrag in `init_commands` kann weiterverwendet werden.
 

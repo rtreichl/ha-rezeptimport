@@ -1,37 +1,15 @@
 """Set up Mealie access and check the CodexInHA worker."""
 
-import time
-
 import voluptuous as vol
 
-from homeassistant.components.hassio import HassioNotReadyError, get_apps_list
+from homeassistant.components.hassio import HassioNotReadyError, SupervisorError, get_apps_list
 from homeassistant.config_entries import ConfigFlow
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.translation import async_get_translations
-from homeassistant.helpers.selector import TextSelector, TextSelectorConfig, TextSelectorType
+from homeassistant.helpers.selector import BooleanSelector, TextSelector, TextSelectorConfig, TextSelectorType
 
+from .codex_setup import codex_apps, setup_worker, worker_status
 from .mealie import ImportErrorMessage, Mealie, MealieHTTPError, validate_settings
-from .worker_files import WORKER_DIR
-
-WORKER_HEARTBEAT = WORKER_DIR / "heartbeat"
-CODEX_REPOSITORY = "https://github.com/layertm/codexinha"
-
-
-def worker_status(apps, heartbeat=WORKER_HEARTBEAT):
-    matching = [
-        app for app in apps
-        if app.get("slug") == "49ecb751_codex"
-        or (app.get("url") or "").lower().rstrip("/") == CODEX_REPOSITORY
-    ]
-    if not matching:
-        return "missing"
-    if not any(app.get("state") in ("started", "running") for app in matching):
-        return "stopped"
-    try:
-        age = time.time() - heartbeat.stat().st_mtime
-    except OSError:
-        return "worker_missing"
-    return "ready" if -2 <= age < 20 else "worker_missing"
 
 
 class RezeptimportConfigFlow(ConfigFlow, domain="rezeptimport"):
@@ -46,8 +24,12 @@ class RezeptimportConfigFlow(ConfigFlow, domain="rezeptimport"):
         return await self.connection_form("reconfigure", user_input, self._get_reconfigure_entry())
 
     async def connection_form(self, step, user_input, entry=None):
+        slug = None
         try:
             apps = get_apps_list(self.hass)
+            matching = codex_apps(apps)
+            if len(matching) == 1:
+                slug = matching[0].get("slug")
             worker = await self.hass.async_add_executor_job(worker_status, apps)
         except HassioNotReadyError:
             worker = "supervisor_unavailable"
@@ -68,6 +50,14 @@ class RezeptimportConfigFlow(ConfigFlow, domain="rezeptimport"):
                     errors["base"] = "invalid_auth" if err.status in (401, 403) else "cannot_connect"
                 except ImportErrorMessage:
                     errors["base"] = "cannot_connect"
+                if not errors and user_input.get("setup_worker"):
+                    try:
+                        if not slug:
+                            errors["base"] = "worker_setup_failed"
+                        elif not await setup_worker(self.hass, slug):
+                            errors["base"] = "worker_start_timeout"
+                    except (HassioNotReadyError, SupervisorError, OSError, ValueError):
+                        errors["base"] = "worker_setup_failed"
                 if not errors:
                     data = {"url": base, "token": token}
                     if entry is not None:
@@ -77,12 +67,17 @@ class RezeptimportConfigFlow(ConfigFlow, domain="rezeptimport"):
                     return self.async_create_entry(title="Rezeptimport", data=data)
 
         url = (user_input or {}).get("url", entry.data.get("url") if entry else None)
+        fields = {
+            vol.Required("url"): TextSelector(TextSelectorConfig(type=TextSelectorType.URL)),
+            vol.Required("token"): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
+        }
+        if slug:
+            fields[vol.Optional("setup_worker", default=False)] = BooleanSelector()
         schema = self.add_suggested_values_to_schema(
-            vol.Schema({
-                vol.Required("url"): TextSelector(TextSelectorConfig(type=TextSelectorType.URL)),
-                vol.Required("token"): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
-            }),
-            {"url": url} if url else {},
+            vol.Schema(fields),
+            {key: value for key, value in {
+                "url": url, "setup_worker": bool(slug and (user_input or {}).get("setup_worker"))
+            }.items() if value},
         )
         translations = await async_get_translations(self.hass, self.hass.config.language, "config", {"rezeptimport"})
         status_key = f"component.rezeptimport.config.worker.{worker}"

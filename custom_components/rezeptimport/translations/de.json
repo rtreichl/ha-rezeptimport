@@ -6,7 +6,11 @@
         "description": "{worker_status}\n\n[CodexInHA-Installation]({codex_status_url}) · [Worker einrichten]({worker_docs})\n\nGib die Mealie-Basis-URL und einen API-Token ein.",
         "data": {
           "url": "Mealie-URL",
-          "token": "Mealie API-Token"
+          "token": "Mealie API-Token",
+          "setup_worker": "CodexInHA-Worker einrichten"
+        },
+        "data_description": {
+          "setup_worker": "Ergänzt den Startbefehl und startet CodexInHA bei Bedarf neu."
         }
       },
       "reconfigure": {
@@ -14,21 +18,27 @@
         "description": "{worker_status}\n\n[CodexInHA-Installation]({codex_status_url}) · [Worker einrichten]({worker_docs})\n\nGib die Mealie-Basis-URL und einen API-Token ein.",
         "data": {
           "url": "Mealie-URL",
-          "token": "Mealie API-Token"
+          "token": "Mealie API-Token",
+          "setup_worker": "CodexInHA-Worker einrichten"
+        },
+        "data_description": {
+          "setup_worker": "Ergänzt den Startbefehl und startet CodexInHA bei Bedarf neu."
         }
       }
     },
     "worker": {
       "missing": "CodexInHA fehlt. Installiere die CodexInHA-App.",
-      "stopped": "CodexInHA ist installiert. Starte die App.",
-      "worker_missing": "CodexInHA läuft. Der Rezept-Worker antwortet noch nicht. Schließe die Einrichtung von Rezeptimport ab, ergänze den Startbefehl in CodexInHA und starte die App neu.",
+      "stopped": "CodexInHA ist installiert und gestoppt.",
+      "worker_missing": "CodexInHA läuft. Der Rezept-Worker antwortet noch nicht.",
       "ready": "Der CodexInHA-Rezept-Worker ist bereit.",
       "supervisor_unavailable": "Die App-Liste des Supervisors ist derzeit nicht verfügbar."
     },
     "error": {
       "invalid_settings": "Gib eine gültige Mealie-URL und einen API-Token ein.",
       "invalid_auth": "Mealie hat den API-Token abgelehnt.",
-      "cannot_connect": "Mealie ist unter dieser Adresse nicht erreichbar."
+      "cannot_connect": "Mealie ist unter dieser Adresse nicht erreichbar.",
+      "worker_setup_failed": "Der Worker konnte nicht automatisch eingerichtet werden. Prüfe, ob CodexInHA verfügbar ist und ein App-Start möglich ist.",
+      "worker_start_timeout": "Der Worker hat nach dem App-Start nicht rechtzeitig geantwortet. Warte kurz oder prüfe das CodexInHA-Protokoll."
     },
     "abort": {
       "single_instance_allowed": "Rezeptimport ist bereits eingerichtet.",

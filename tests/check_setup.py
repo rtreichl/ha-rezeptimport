@@ -1,8 +1,10 @@
 import asyncio
 import json
 from pathlib import Path
+import os
 import sys
 import tempfile
+import time
 from types import ModuleType, SimpleNamespace
 
 from check_recipe_routes import module
@@ -19,9 +21,13 @@ def stub(name, **members):
     vars(target).update(members)
 
 
-stub("homeassistant.components.hassio", HassioNotReadyError=RuntimeError, get_apps_list=lambda hass: hass.apps)
+stub("aiohasupervisor", __path__=[])
+stub("aiohasupervisor.models", AddonsOptions=lambda **kwargs: SimpleNamespace(**kwargs),
+     AddonState=SimpleNamespace(STARTED="started"))
+stub("homeassistant.components.hassio", HassioNotReadyError=RuntimeError, SupervisorError=RuntimeError,
+     get_apps_list=lambda hass: hass.apps, get_supervisor_client=lambda hass: SimpleNamespace(addons=hass.addons))
 stub("homeassistant.config_entries", ConfigFlow=ConfigFlow)
-stub("homeassistant.helpers.selector", TextSelector=lambda config: str,
+stub("homeassistant.helpers.selector", TextSelector=lambda config: str, BooleanSelector=lambda: bool,
      TextSelectorConfig=lambda **keys: keys, TextSelectorType=SimpleNamespace(URL="url", PASSWORD="password"))
 
 
@@ -30,7 +36,7 @@ async def translations(*args):
 
 
 stub("homeassistant.helpers.translation", async_get_translations=translations)
-from rezeptimport import config_flow
+from rezeptimport import codex_setup, config_flow
 
 
 class FakeMealie:
@@ -75,6 +81,64 @@ async def check_worker_setup(root):
     assert {path.name for path in destination.iterdir()} == {*WORKER_FILES, catalog.name, "heartbeat"}
 
 
+async def check_codex_setup(root, flow):
+    destination = root / "automatic-worker"
+    heartbeat = destination / "heartbeat"
+    codex_setup.install_worker_files = lambda: install_worker_files(destination)
+    calls = []
+    options = {"init_commands": ["echo existing"], "api_key": "!secret codex_key"}
+    info = SimpleNamespace(options=options, state="stopped")
+
+    async def addon_info(slug):
+        assert slug == "49ecb751_codex"
+        return info
+
+    async def set_options(slug, payload):
+        assert slug == "49ecb751_codex"
+        calls.append("options")
+        info.options = payload.config
+
+    async def start(slug):
+        assert slug == "49ecb751_codex"
+        assert all((destination / name).is_file() for name in WORKER_FILES)
+        calls.append("start")
+        info.state = "started"
+        heartbeat.touch()
+
+    async def restart(slug):
+        calls.append("restart")
+        await start(slug)
+
+    flow.hass.addons = SimpleNamespace(addon_info=addon_info, set_addon_options=set_options,
+                                      start_addon=start, restart_addon=restart)
+    flow.hass.apps = [{"slug": "49ecb751_codex", "state": "stopped"}]
+    config_flow.setup_worker = lambda hass, slug: codex_setup.setup_worker(hass, slug, heartbeat)
+    form = await flow.async_step_user()
+    assert "setup_worker" in form["data_schema"].schema
+    settings = {"url": "http://mealie.example", "token": "denied", "setup_worker": True}
+    assert (await flow.async_step_user(settings))["errors"]["base"] == "invalid_auth"
+    assert calls == []
+    settings["token"] = "my-test"
+    assert (await flow.async_step_user(settings))["data"]["token"] == "my-test"
+    assert calls == ["options", "start"]
+    assert info.options == {**options, "init_commands": ["echo existing", codex_setup.START_COMMAND]}
+
+    assert (await flow.async_step_reconfigure(settings))["data_updates"]["token"] == "my-test"
+    assert calls == ["options", "start"]
+    past = time.time() - 60
+    os.utime(heartbeat, (past, past))
+    assert (await flow.async_step_reconfigure(settings))["data_updates"]["token"] == "my-test"
+    assert calls == ["options", "start", "restart", "start"]
+
+    async def unavailable(*args):
+        raise RuntimeError("Supervisor unavailable")
+
+    flow.hass.addons.addon_info = unavailable
+    assert (await flow.async_step_user(settings))["errors"]["base"] == "worker_setup_failed"
+    settings["setup_worker"] = False
+    assert (await flow.async_step_user(settings))["data"]["token"] == "my-test"
+
+
 async def run():
     config_flow.Mealie = FakeMealie
     flow = config_flow.RezeptimportConfigFlow()
@@ -108,7 +172,8 @@ async def run():
         assert await module.async_migrate_entry(hass, entry)
         assert entry.data["token"] == "legacy" and entry.version == 2
         await check_worker_setup(root)
-    print("Setup, rejected token, reconfiguration, migration, worker status and bundled worker updates passed.")
+        await check_codex_setup(root, flow)
+    print("Setup, reconfiguration, migration, bundled worker updates and automatic CodexInHA setup passed.")
 
 
 if __name__ == "__main__":

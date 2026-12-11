@@ -6,7 +6,11 @@
         "description": "{worker_status}\n\n[CodexInHA installation]({codex_status_url}) · [Worker setup]({worker_docs})\n\nEnter the Mealie base URL and an API token.",
         "data": {
           "url": "Mealie URL",
-          "token": "Mealie API-Token"
+          "token": "Mealie API-Token",
+          "setup_worker": "Set up the CodexInHA worker"
+        },
+        "data_description": {
+          "setup_worker": "Adds the start command and starts or restarts CodexInHA if needed."
         }
       },
       "reconfigure": {
@@ -14,21 +18,27 @@
         "description": "{worker_status}\n\n[CodexInHA installation]({codex_status_url}) · [Worker setup]({worker_docs})\n\nEnter the Mealie base URL and an API token.",
         "data": {
           "url": "Mealie URL",
-          "token": "Mealie API-Token"
+          "token": "Mealie API-Token",
+          "setup_worker": "Set up the CodexInHA worker"
+        },
+        "data_description": {
+          "setup_worker": "Adds the start command and starts or restarts CodexInHA if needed."
         }
       }
     },
     "worker": {
       "missing": "CodexInHA is missing. Install the CodexInHA app.",
-      "stopped": "CodexInHA is installed. Start the app.",
-      "worker_missing": "CodexInHA is running and the recipe worker has yet to respond. Finish setting up Rezeptimport, add the start command to CodexInHA, then restart the app.",
+      "stopped": "CodexInHA is installed and stopped.",
+      "worker_missing": "CodexInHA is running and the recipe worker has yet to respond.",
       "ready": "The CodexInHA recipe worker is ready.",
       "supervisor_unavailable": "The Supervisor app list is currently unavailable."
     },
     "error": {
       "invalid_settings": "Enter a valid Mealie URL and API token.",
       "invalid_auth": "Mealie rejected the API token.",
-      "cannot_connect": "Mealie could not be contacted at this address."
+      "cannot_connect": "Mealie could not be contacted at this address.",
+      "worker_setup_failed": "Automatic worker setup failed. Check whether CodexInHA is available and can start.",
+      "worker_start_timeout": "The worker did not respond in time after the app started. Wait briefly or check the CodexInHA log."
     },
     "abort": {
       "single_instance_allowed": "Recipe Import is already configured.",

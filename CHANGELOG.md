@@ -1,5 +1,9 @@
 # Änderungen
 
+## 0.3.2
+
+- Der Einrichtungsdialog kann den Rezept-Worker in CodexInHA automatisch konfigurieren, starten und auf Bereitschaft prüfen.
+
 ## 0.3.1
 
 - Rezeptimport liefert den CodexInHA-Worker und sein Schema mit und stellt beide Dateien beim Einrichten und nach Updates automatisch bereit.
