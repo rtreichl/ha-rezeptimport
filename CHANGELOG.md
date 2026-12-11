@@ -1,5 +1,9 @@
 # Änderungen
 
+## 0.3.4
+
+- Rezeptimport aktualisiert den Zutatenkatalog im laufenden Betrieb einmal täglich.
+
 ## 0.3.3
 
 - Rezeptimport lädt den Zutatenkatalog direkt aus Mealie und aktualisiert ihn automatisch.

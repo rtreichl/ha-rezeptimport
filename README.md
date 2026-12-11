@@ -29,7 +29,7 @@ Beim Update aktualisiert Rezeptimport seine Worker-Dateien beim nächsten Start 
 
 ## Zutatenkatalog
 
-Rezeptimport lädt den Zutatenkatalog beim Einrichten und bei jedem Neustart automatisch mit dem hinterlegten Mealie-Token. Die Integration aktualisiert ihn stündlich, einschließlich neuer, geänderter und gelöschter Zutaten. Schlägt ein Abruf fehl, verwendet sie den letzten erfolgreichen Abruf seit dem Start weiter und versucht es nach spätestens fünf Minuten erneut.
+Rezeptimport lädt den Zutatenkatalog beim Einrichten und bei jedem Neustart automatisch mit dem hinterlegten Mealie-Token. Die Integration aktualisiert ihn danach einmal täglich, einschließlich neuer, geänderter und gelöschter Zutaten. Schlägt ein Abruf fehl, verwendet sie den letzten erfolgreichen Abruf seit dem Start weiter und versucht es nach spätestens fünf Minuten erneut.
 
 Einheiten und Utensilien werden direkt aus Mealie geladen. Bei mehreren Treffern kannst du den Eintrag anhand seiner Mealie-ID auswählen. Fehlende Utensilien können in der Vorschau zur Anlage ausgewählt werden.
 

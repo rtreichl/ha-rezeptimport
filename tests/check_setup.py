@@ -164,8 +164,15 @@ async def check_food_sync(root):
         assert module.link_ingredients({"zutaten": [{"name": "Ei"}]}, first)["zutaten"][0]["mealie_food_id"] == "Eier"
         assert module.link_ingredients({"zutaten": [{"name": "Erdäpfel"}]}, first)["zutaten"][0]["mealie_food_id"] == "Kartoffeln"
         refresh = callbacks[module.timedelta(minutes=5)]
-        names.clear()
+        names[:] = ["Tomaten"]
         now = 3600
+        await refresh(None)
+        assert hass.data[module.FOOD_CATALOG] is first
+        now = 24 * 3600 - 300
+        await refresh(None)
+        assert hass.data[module.FOOD_CATALOG] is first
+        names.clear()
+        now += 300
         await refresh(None)
         assert hass.data[module.FOOD_CATALOG] is first
         names.append("Zwiebeln")

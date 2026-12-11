@@ -30,6 +30,7 @@ from .worker_files import install_worker_files
 
 DOMAIN = "rezeptimport"
 FOOD_CATALOG = "rezeptimport_food_catalog"
+FOOD_SYNC_INTERVAL = timedelta(days=1)
 QUEUE = Path("/share/rezeptimport")
 MAX_PHOTO = 12 * 1024 * 1024
 MAX_PAGES = 6
@@ -474,7 +475,7 @@ async def async_setup_entry(hass, entry):
 
     async def refresh_foods(_now=None):
         nonlocal last_food_sync, sync_failed
-        if last_food_sync is not None and time.monotonic() - last_food_sync < 3600:
+        if last_food_sync is not None and time.monotonic() - last_food_sync < FOOD_SYNC_INTERVAL.total_seconds():
             return
         try:
             api = Mealie(async_get_clientsession(hass), entry.data["url"], entry.data["token"])
