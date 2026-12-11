@@ -20,7 +20,7 @@ jobs:
           node-version: "22"
       - run: python -m pip install -r tests/requirements.txt
       - run: python -m compileall -q custom_components
-      - run: bash -n codexinha/codexinha-worker.sh
+      - run: bash -n custom_components/rezeptimport/worker/codexinha-worker.sh
       - run: node --check custom_components/rezeptimport/panel.js
       - run: node --test tests/panel.test.cjs
       - run: python tests/check_recipe_routes.py

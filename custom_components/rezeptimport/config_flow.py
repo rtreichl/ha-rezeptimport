@@ -1,6 +1,5 @@
 """Set up Mealie access and check the CodexInHA worker."""
 
-from pathlib import Path
 import time
 
 import voluptuous as vol
@@ -12,8 +11,9 @@ from homeassistant.helpers.translation import async_get_translations
 from homeassistant.helpers.selector import TextSelector, TextSelectorConfig, TextSelectorType
 
 from .mealie import ImportErrorMessage, Mealie, MealieHTTPError, validate_settings
+from .worker_files import WORKER_DIR
 
-WORKER_HEARTBEAT = Path("/share/rezeptimport-worker/heartbeat")
+WORKER_HEARTBEAT = WORKER_DIR / "heartbeat"
 CODEX_REPOSITORY = "https://github.com/layertm/codexinha"
 
 
@@ -89,6 +89,6 @@ class RezeptimportConfigFlow(ConfigFlow, domain="rezeptimport"):
         return self.async_show_form(
             step_id=step, data_schema=schema, errors=errors,
             description_placeholders={"codex_status_url": "https://github.com/LayerTM/CodexInHA#installation",
-                                      "worker_docs": "https://github.com/LayerTM/CodexInHA/blob/main/codex/DOCS.md",
+                                      "worker_docs": "https://github.com/rtreichl/ha-rezeptimport#installation",
                                       "worker_status": translations.get(status_key, worker)},
         )

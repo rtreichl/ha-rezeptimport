@@ -16,8 +16,10 @@ from PIL import Image
 
 sys.path.insert(0, str(Path.cwd() / "custom_components"))
 for name in ("homeassistant", "homeassistant.components", "homeassistant.components.http",
-             "homeassistant.components.http.const", "homeassistant.helpers", "homeassistant.helpers.aiohttp_client"):
+             "homeassistant.components.http.const", "homeassistant.exceptions",
+             "homeassistant.helpers", "homeassistant.helpers.aiohttp_client"):
     sys.modules[name] = ModuleType(name)
+sys.modules["homeassistant.exceptions"].ConfigEntryNotReady = RuntimeError
 components = sys.modules["homeassistant.components"]
 components.frontend = components.panel_custom = None
 http = sys.modules["homeassistant.components.http"]

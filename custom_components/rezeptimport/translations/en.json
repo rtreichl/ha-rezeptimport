@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Rezeptimport",
-        "description": "{worker_status}\n\n[CodexInHA installation]({codex_status_url})\n\nEnter the Mealie base URL and an API token.",
+        "description": "{worker_status}\n\n[CodexInHA installation]({codex_status_url}) · [Worker setup]({worker_docs})\n\nEnter the Mealie base URL and an API token.",
         "data": {
           "url": "Mealie URL",
           "token": "Mealie API-Token"
@@ -11,7 +11,7 @@
       },
       "reconfigure": {
         "title": "Change the Mealie connection",
-        "description": "{worker_status}\n\n[CodexInHA installation]({codex_status_url})\n\nEnter the Mealie base URL and an API token.",
+        "description": "{worker_status}\n\n[CodexInHA installation]({codex_status_url}) · [Worker setup]({worker_docs})\n\nEnter the Mealie base URL and an API token.",
         "data": {
           "url": "Mealie URL",
           "token": "Mealie API-Token"
@@ -21,7 +21,7 @@
     "worker": {
       "missing": "CodexInHA is missing. Install the CodexInHA app.",
       "stopped": "CodexInHA is installed. Start the app.",
-      "worker_missing": "CodexInHA is running. Set up the recipe worker as described in the README and restart the app.",
+      "worker_missing": "CodexInHA is running and the recipe worker has yet to respond. Finish setting up Rezeptimport, add the start command to CodexInHA, then restart the app.",
       "ready": "The CodexInHA recipe worker is ready.",
       "supervisor_unavailable": "The Supervisor app list is currently unavailable."
     },

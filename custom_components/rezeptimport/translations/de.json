@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Rezeptimport",
-        "description": "{worker_status}\n\n[CodexInHA-Installation]({codex_status_url})\n\nGib die Mealie-Basis-URL und einen API-Token ein.",
+        "description": "{worker_status}\n\n[CodexInHA-Installation]({codex_status_url}) · [Worker einrichten]({worker_docs})\n\nGib die Mealie-Basis-URL und einen API-Token ein.",
         "data": {
           "url": "Mealie-URL",
           "token": "Mealie API-Token"
@@ -11,7 +11,7 @@
       },
       "reconfigure": {
         "title": "Mealie-Verbindung ändern",
-        "description": "{worker_status}\n\n[CodexInHA-Installation]({codex_status_url})\n\nGib die Mealie-Basis-URL und einen API-Token ein.",
+        "description": "{worker_status}\n\n[CodexInHA-Installation]({codex_status_url}) · [Worker einrichten]({worker_docs})\n\nGib die Mealie-Basis-URL und einen API-Token ein.",
         "data": {
           "url": "Mealie-URL",
           "token": "Mealie API-Token"
@@ -21,7 +21,7 @@
     "worker": {
       "missing": "CodexInHA fehlt. Installiere die CodexInHA-App.",
       "stopped": "CodexInHA ist installiert. Starte die App.",
-      "worker_missing": "CodexInHA läuft. Richte den Rezept-Worker laut README ein und starte die App neu.",
+      "worker_missing": "CodexInHA läuft. Der Rezept-Worker antwortet noch nicht. Schließe die Einrichtung von Rezeptimport ab, ergänze den Startbefehl in CodexInHA und starte die App neu.",
       "ready": "Der CodexInHA-Rezept-Worker ist bereit.",
       "supervisor_unavailable": "Die App-Liste des Supervisors ist derzeit nicht verfügbar."
     },

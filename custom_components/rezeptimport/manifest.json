@@ -1,7 +1,7 @@
 {
   "domain": "rezeptimport",
   "name": "Rezeptimport",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "requirements": ["Pillow>=11.3.0"],
   "dependencies": ["http", "panel_custom"],
   "after_dependencies": ["hassio"],

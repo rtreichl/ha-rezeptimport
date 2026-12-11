@@ -1,5 +1,9 @@
 # Änderungen
 
+## 0.3.1
+
+- Rezeptimport liefert den CodexInHA-Worker und sein Schema mit und stellt beide Dateien beim Einrichten und nach Updates automatisch bereit.
+
 ## 0.3.0 – Vorbereitung der ersten Veröffentlichung
 
 - Einrichtung über die Home-Assistant-Oberfläche mit Mealie-Verbindungstest, Tokenwechsel und Migration der bisherigen Zugangsdaten.

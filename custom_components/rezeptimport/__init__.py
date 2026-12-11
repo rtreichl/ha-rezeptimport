@@ -17,6 +17,7 @@ from aiohttp import web
 from homeassistant.components import frontend, panel_custom
 from homeassistant.components.http import HomeAssistantView, StaticPathConfig
 from homeassistant.components.http.const import KEY_HASS, KEY_HASS_USER
+from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_time_interval
 from PIL import Image, UnidentifiedImageError
@@ -25,6 +26,7 @@ from .cover import FULL_FRAME, preview_source, restore_photo
 from .draft_fields import NUTRIENTS, TIME_LABELS, TOOL_VARIANTS, UNIT_VARIANTS, display_draft, valid_number
 from .ingredients import link_ingredients
 from .mealie import ImportErrorMessage, Mealie, load_settings, publish
+from .worker_files import install_worker_files
 
 DOMAIN = "rezeptimport"
 QUEUE = Path("/share/rezeptimport")
@@ -451,6 +453,11 @@ async def async_migrate_entry(hass, entry):
 
 
 async def async_setup_entry(hass, entry):
+    try:
+        await hass.async_add_executor_job(install_worker_files)
+    except OSError as err:
+        raise ConfigEntryNotReady(f"Cannot install CodexInHA worker files: {err}") from err
+
     await panel_custom.async_register_panel(
         hass, frontend_url_path=DOMAIN, webcomponent_name="rezeptimport-panel",
         sidebar_title="Rezeptimport", sidebar_icon="mdi:book-open-page-variant",

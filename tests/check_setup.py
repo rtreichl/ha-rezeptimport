@@ -6,6 +6,7 @@ import tempfile
 from types import ModuleType, SimpleNamespace
 
 from check_recipe_routes import module
+from rezeptimport.worker_files import BUNDLED_WORKER, WORKER_FILES, install_worker_files
 
 
 class ConfigFlow:
@@ -47,6 +48,33 @@ async def execute(function, *args):
     return function(*args)
 
 
+async def check_worker_setup(root):
+    async def register_panel(*args, **kwargs):
+        pass
+
+    destination = root / "share" / "rezeptimport-worker"
+    module.install_worker_files = lambda: install_worker_files(destination)
+    module.panel_custom = SimpleNamespace(async_register_panel=register_panel)
+    hass = SimpleNamespace(data={}, async_add_executor_job=execute)
+    entry = SimpleNamespace(async_on_unload=lambda callback: None)
+
+    assert await module.async_setup_entry(hass, entry)
+    for name in WORKER_FILES:
+        assert (destination / name).read_bytes() == (BUNDLED_WORKER / name).read_bytes()
+
+    catalog = destination / "mealie-zutaten.json"
+    catalog.write_bytes(b"fixture")
+    (destination / "heartbeat").touch()
+    schema, script = (destination / name for name in WORKER_FILES)
+    script.write_bytes(b"old version")
+    unchanged_schema = schema.stat().st_mtime_ns
+    assert await module.async_setup_entry(hass, entry)
+    assert script.read_bytes() == (BUNDLED_WORKER / script.name).read_bytes()
+    assert schema.stat().st_mtime_ns == unchanged_schema
+    assert catalog.read_bytes() == b"fixture" and (destination / "heartbeat").is_file()
+    assert {path.name for path in destination.iterdir()} == {*WORKER_FILES, catalog.name, "heartbeat"}
+
+
 async def run():
     config_flow.Mealie = FakeMealie
     flow = config_flow.RezeptimportConfigFlow()
@@ -79,7 +107,8 @@ async def run():
                                config_entries=SimpleNamespace(async_update_entry=update))
         assert await module.async_migrate_entry(hass, entry)
         assert entry.data["token"] == "legacy" and entry.version == 2
-    print("Setup, rejected token, reconfiguration, migration and worker status passed.")
+        await check_worker_setup(root)
+    print("Setup, rejected token, reconfiguration, migration, worker status and bundled worker updates passed.")
 
 
 if __name__ == "__main__":

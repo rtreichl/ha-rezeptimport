@@ -55,7 +55,7 @@ raw = {
     ], "pruefhinweise": [], "bildvorschlag": None, "fertiggewicht_gramm": 800,
     "geschaetzte_naehrwerte": {field: 2 if field in {"calories", "proteinContent"} else None for field in NUTRIENTS},
 }
-schema = json.loads((repo / "codexinha/rezept.schema.json").read_text(encoding="utf-8"))
+schema = json.loads((repo / "custom_components/rezeptimport/worker/rezept.schema.json").read_text(encoding="utf-8"))
 Draft202012Validator.check_schema(schema)
 Draft202012Validator(schema).validate(raw)
 draft = display_draft(copy.deepcopy(raw))

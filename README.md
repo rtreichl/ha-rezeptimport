@@ -13,14 +13,16 @@ Fotografiere ein Rezept, prüfe den bearbeitbaren Entwurf in Home Assistant und 
 ## Installation
 
 1. Öffne **Einstellungen → Marketplace → Aus Link hinzufügen** und verwende `https://github.com/rtreichl/ha-rezeptimport`. Wähle **Integration** und installiere **Rezeptimport**. Alternativ kopiere `custom_components/rezeptimport/` nach `/config/custom_components/`.
-2. Kopiere `codexinha/rezept.schema.json` und `codexinha/codexinha-worker.sh` nach `/share/rezeptimport-worker/`. Ergänze diesen Eintrag in den bestehenden `init_commands` von CodexInHA und starte die App neu.
+2. Starte Home Assistant neu. Öffne **Einstellungen → Geräte & Dienste → Integration hinzufügen → Rezeptimport** und gib deine Mealie-Basis-URL ohne `/api` und den API-Token ein. Das Formular zeigt den Status von CodexInHA und des Workers. Beim Speichern legt Rezeptimport das Worker-Skript und sein Schema automatisch in `/share/rezeptimport-worker/` ab.
+3. Ergänze bei der Ersteinrichtung diesen Eintrag in den bestehenden `init_commands` von CodexInHA und starte die App neu.
 
    ```sh
    nohup bash /share/rezeptimport-worker/codexinha-worker.sh >>/data/rezeptimport-worker.log 2>&1 </dev/null &
    ```
 
-3. Starte Home Assistant neu. Öffne **Einstellungen → Geräte & Dienste → Integration hinzufügen → Rezeptimport**. Das Formular zeigt, ob CodexInHA installiert ist, läuft und sein Worker antwortet. Gib deine Mealie-Basis-URL ohne `/api` und den API-Token ein.
 4. Öffne **Rezeptimport** in der Seitenleiste. Das Panel ist für Home-Assistant-Administratoren verfügbar.
+
+Beim Update aktualisiert Rezeptimport seine Worker-Dateien beim nächsten Start von Home Assistant. Starte CodexInHA danach neu, damit der Worker die neue Skriptversion lädt. Ein vorhandener Eintrag in `init_commands` kann weiterverwendet werden.
 
 Über **Neu konfigurieren** kannst du Mealie-URL und Token später ändern. Ein vorhandener Eintrag übernimmt beim Upgrade die Werte aus `/config/rezeptimport-mealie.local.json`, sofern die Datei gültig ist. Prüfe danach die Verbindung über den Importer, bevor du die alte Datei manuell entfernst. Sichere Home-Assistant-Konfiguration und Backups privat, da sie die Zugangsdaten enthalten können.
 
@@ -55,7 +57,7 @@ python tests/check_setup.py
 python tests/check_recipe_routes.py
 python tests/check_recipe_import.py
 node --test tests/panel.test.cjs
-bash -n codexinha/codexinha-worker.sh
+bash -n custom_components/rezeptimport/worker/codexinha-worker.sh
 ```
 
 Vor einem Release prüfen wir zusätzlich mit einer separaten Home-Assistant- und Mealie-Instanz die Neueinrichtung, den Tokenwechsel und den vollständigen Ablauf vom Foto bis zum Rezeptbild. Dieser Test prüft auch den tatsächlichen Bildexport von CodexInHA. Richtwerte für die erste Veröffentlichung sind Home Assistant 2026.12, CodexInHA 0.5.0 und Mealie 3.31.0.
