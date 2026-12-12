@@ -1,5 +1,10 @@
 # Änderungen
 
+## 0.3.5
+
+- Mealie erhält jede Zutatenüberschrift einmal am Anfang ihres Abschnitts. Zutaten ohne eindeutige Gruppe stehen zuerst.
+- Die optionale KI-Studiofassung verwendet das Gerichtsfoto als Referenz und kann Beleuchtung, Anrichtung, Perspektive und Hintergrund neu gestalten.
+
 ## 0.3.4
 
 - Rezeptimport aktualisiert den Zutatenkatalog im laufenden Betrieb einmal täglich.

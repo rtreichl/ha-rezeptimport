@@ -21,7 +21,7 @@ sys.modules["rezeptimport"] = package
 
 from rezeptimport.cover import FULL_FRAME, load_photo, preview_source, restore_photo
 from rezeptimport.draft_fields import display_draft, match_catalog, NUTRIENTS
-from rezeptimport.mealie import ImportErrorMessage, Mealie, publish
+from rezeptimport.mealie import ImportErrorMessage, Mealie, publish, recipe_data
 
 food = {"id": str(uuid.uuid4()), "name": "Kartoffeln"}
 tools = [{"name": "Kartoffelpresse", "id": str(uuid.uuid4()), "slug": "kartoffelpresse"}]
@@ -71,6 +71,21 @@ assert display_draft({**raw, "fertiggewicht_gramm": None})["naehrwerte"].get("fa
 assert match_catalog("g", units, unit=True)[0]["name"] == "Gramm"
 assert match_catalog("Esslöffel", units + [dict(name="Speziallöffel", abbreviation="EL")], unit=True)[0]["name"] == "Esslöffel"
 assert match_catalog("EL", units + [dict(name="Speziallöffel", abbreviation="EL")], unit=True)[1] == "mehrdeutig"
+grouped = [
+    {"name": "Mehl", "gruppe": "Für den Teig"},
+    {"name": "Äpfel", "gruppe": "Für die Füllung"},
+    {"name": "Eier", "gruppe": "  für den  Teig "},
+    {"name": "Salz", "gruppe": None},
+    {"name": "Zucker", "gruppe": "Für die Füllung"},
+    {"name": "Butter", "gruppe": " "},
+]
+mealie_rows = recipe_data(
+    {**draft, "zutaten": grouped}, uuid.uuid4().hex, {}, [], [], [], [], has_cover=False,
+)["recipeIngredient"]
+assert [(item["title"], item["note"]) for item in mealie_rows] == [
+    (None, "Salz"), (None, "Butter"), ("Für den Teig", "Mehl"), (None, "Eier"),
+    ("Für die Füllung", "Äpfel"), (None, "Zucker"),
+]
 print("Schema, legacy drafts, ambiguity and nutrition conversions passed.")
 
 # An artificial photographed page with a skewed illustration, white paper, cast and shadow.

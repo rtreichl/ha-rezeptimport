@@ -41,8 +41,8 @@ Einheiten und Utensilien werden direkt aus Mealie geladen. Bei mehreren Treffern
 
 1. Wähle bis zu sechs Fotos, sortiere die Seiten und tippe auf **Auslesen**.
 2. Prüfe Zutaten, Einheiten, Schritte, Zeiten und Nährwerte pro Portion. Die Vorschau unterscheidet Quellenangaben, Schätzwerte und manuell eingegebene Werte.
-3. Wähle das Titelbild. Der Importer kann das Gerichtsfoto aus der Vorlage entzerren oder ein separates Foto verwenden. **Schatten entfernen** sendet den gewählten Ausschnitt zur Retusche an CodexInHA. Vergleiche beide Fassungen, da die Retusche auch Farben und kleine Details verändern kann.
-4. Tippe auf **Neu in Mealie anlegen**. Der Importer ergänzt Herkunfts- und Benutzer-Tag. Bei einem vorübergehenden Fehler beim Bild-Upload kann derselbe Auftrag ohne zweites Rezept erneut abgeschickt werden.
+3. Wähle das Titelbild. Der Importer kann das Gerichtsfoto aus der Vorlage entzerren oder ein separates Foto verwenden. **Studio-Titelbild erstellen** verwendet den Ausschnitt als Referenz für eine neue KI-Studiofassung. Bildausschnitt, Anrichtung und Hintergrund dürfen sich ändern. Vergleiche beide Fassungen, bevor du das Titelbild auswählst.
+4. Tippe auf **Neu in Mealie anlegen**. Allgemeine Zutaten stehen zuerst. Jede benannte Zutatengruppe erhält genau eine Abschnittsüberschrift. Der Importer ergänzt Herkunfts- und Benutzer-Tag. Bei einem vorübergehenden Fehler beim Bild-Upload kann derselbe Auftrag ohne zweites Rezept erneut abgeschickt werden.
 
 CodexInHA übermittelt Rezeptseiten und bei optionaler Retusche den Bildausschnitt an OpenAI. Die Originalfotos, Entwürfe und Bildfassungen liegen lokal in `/share/rezeptimport`. Der Mealie-Token bleibt bei der Home-Assistant-Integration.
 

@@ -118,8 +118,23 @@ class Mealie:
 
 
 def recipe_data(draft, job_id, foods, units, tags, tools, pending_tools, *, has_cover):
-    ingredients = []
+    general = []
+    sections = {}
     for row in draft["zutaten"]:
+        title = " ".join((row.get("gruppe") or "").split())
+        if title:
+            sections.setdefault(key(title), (title, []))[1].append(row)
+        else:
+            general.append(row)
+
+    # Mealie treats a title as the start of a section. Unassigned rows go first.
+    ingredients = []
+    ordered = (
+        (row, title if index == 0 else None)
+        for title, rows in [(None, general), *sections.values()]
+        for index, row in enumerate(rows)
+    )
+    for row, title in ordered:
         quantity, unit, note = row.get("menge"), row.get("einheit"), row.get("notiz")
         name = row["name"].strip()
         if not name:
@@ -135,7 +150,7 @@ def recipe_data(draft, job_id, foods, units, tags, tools, pending_tools, *, has_
                 raise ImportErrorMessage(f"Die gewählte Mealie-Einheit für „{name}“ fehlt. Bitte die Auswahl aktualisieren.")
         else:
             linked_unit, _ = match_catalog(unit, units, unit=True)
-        item = {"title": row.get("gruppe"), "originalText": original}
+        item = {"title": title, "originalText": original}
         if food or linked_unit:
             remainder = " · ".join(filter(None, (
                 unit if not linked_unit else None, name if not food else None, note,
@@ -188,6 +203,7 @@ def recipe_confirmation(payload):
         "tools": [row["id"] for row in payload["tools"]],
         "times": {name: payload[name + "Seconds"] for name in ("prepTime", "performTime", "totalTime") if name in payload},
         "nutrition": payload.get("nutrition", {}),
+        "ingredient_titles": [row.get("title") or None for row in payload["recipeIngredient"]],
         "ingredients": [
             {field: row[field]["id"] for field in ("food", "unit") if row.get(field)}
             for row in payload["recipeIngredient"]
@@ -207,6 +223,8 @@ def verify_recipe(expected, saved):
         if saved.get("nutrition", {}).get(field) != value:
             raise ImportErrorMessage("Mealie konnte die Nährwerte nicht vollständig bestätigen.")
     ingredients = saved["recipeIngredient"]
+    if "ingredient_titles" in expected and [row.get("title") or None for row in ingredients] != expected["ingredient_titles"]:
+        raise ImportErrorMessage("Mealie konnte die Zutatenabschnitte nicht bestätigen.")
     if len(ingredients) != len(expected["ingredients"]) or any(
         expected_id != (after.get(field) or {}).get("id")
         for before, after in zip(expected["ingredients"], ingredients)

@@ -216,7 +216,7 @@ class RezeptimportPanel extends HTMLElement {
         name: this.field(fields, "Zutat", item.name),
         menge: this.field(fields, "Menge", item.menge, false, "number"),
         einheit: this.field(fields, "Einheit", item.einheit),
-        gruppe: this.field(fields, "Gruppe", item.gruppe),
+        gruppe: this.field(fields, "Abschnitt (bei eindeutiger Zuordnung)", item.gruppe),
         notiz: this.field(row, "Notiz", item.notiz),
       };
       const match = document.createElement("p");
@@ -513,16 +513,16 @@ class RezeptimportPanel extends HTMLElement {
     remove.textContent = "Ohne Titelbild";
     actions.append(adjust, rotate, apply, remove);
     const retouch = document.createElement("button");
-    retouch.textContent = "Schatten entfernen";
+    retouch.textContent = "Studio-Titelbild erstellen";
     const comparison = document.createElement("fieldset");
     comparison.hidden = true;
     const comparisonTitle = document.createElement("legend");
-    comparisonTitle.textContent = "Retuschierte Fassung";
+    comparisonTitle.textContent = "KI-Studiofassung";
     comparison.append(comparisonTitle);
     const edited = document.createElement("img");
-    edited.alt = "Mit Codex retuschiertes Titelbild";
+    edited.alt = "KI-Studiofassung des Gerichts";
     const choose = document.createElement("button");
-    choose.textContent = "Retusche als Titelbild wählen";
+    choose.textContent = "Studiofassung als Titelbild wählen";
     comparison.append(edited, choose);
     const originalChoice = document.createElement("button");
     originalChoice.textContent = "Bisherigen Ausschnitt wählen";
@@ -649,7 +649,7 @@ class RezeptimportPanel extends HTMLElement {
     };
     choose.onclick = () => {
       cover.token = editedToken;
-      feedback.textContent = "Retuschiertes Titelbild ausgewählt.";
+      feedback.textContent = "Studiofassung als Titelbild ausgewählt.";
       showButtons();
     };
     originalChoice.onclick = () => {
@@ -660,18 +660,18 @@ class RezeptimportPanel extends HTMLElement {
     retouch.onclick = async () => {
       cover.busy = true;
       showButtons();
-      feedback.textContent = "Codex bearbeitet das Bild …";
-      const path = "/" + id + "/retusche-" + baseToken;
+      feedback.textContent = "Codex erstellt eine Studiofassung des Gerichts …";
+      const path = "/" + id + "/studio-" + baseToken;
       try {
         let result = await (await this.request(path, {method: "POST"})).json();
         const deadline = Date.now() + 610000;
         while (result.status === "wartet" || result.status === "liest") {
-          if (Date.now() >= deadline) throw new Error("Die Bildretusche hat das Zeitlimit erreicht.");
+          if (Date.now() >= deadline) throw new Error("Die Studiofassung hat das Zeitlimit erreicht.");
           await new Promise(resolve => setTimeout(resolve, 2500));
           if (!retouch.isConnected) return;
           result = await (await this.request(path)).json();
         }
-        if (result.status !== "fertig") throw new Error(result.meldung || "Bildretusche fehlgeschlagen.");
+        if (result.status !== "fertig") throw new Error(result.meldung || "Studiofassung fehlgeschlagen.");
         editedURL = await loadImage(edited, result.titelbild, editedURL);
         editedToken = result.titelbild;
         comparison.hidden = false;

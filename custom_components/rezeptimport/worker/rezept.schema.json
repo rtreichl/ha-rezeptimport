@@ -71,6 +71,7 @@
             ]
           },
           "gruppe": {
+            "description": "Originale Überschrift einer eindeutig zugeordneten Zutat. Bei allgemeinen oder mehreren Zuordnungen null. Mengen, die die Vorlage getrennt je Gruppe angibt, getrennt erfassen.",
             "type": [
               "string",
               "null"

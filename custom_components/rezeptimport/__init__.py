@@ -195,9 +195,9 @@ def store_cover(job, photo):
     return token
 
 
-def retouch_status(job, source, *, start=False):
+def retouch_status(job, source, *, start=False, studio=False):
     original = cover_path(job, source)
-    task = job / f"retusche-{source}"
+    task = job / f"{'studio' if studio else 'retusche'}-{source}"
     request = task / "quelle.jpg"
     if start and not request.exists():
         task.mkdir(mode=0o700, exist_ok=True)
@@ -282,10 +282,12 @@ class RezeptView(HomeAssistantView):
 
     async def post(self, request, job_id=None, photo=None):
         hass, user = self.context(request)
-        if job_id and photo and photo.startswith("retusche-") and COVER.fullmatch(photo[9:]):
+        if job_id and photo and (edit := re.fullmatch(r"(retusche|studio)-([0-9a-f]{64})", photo)):
             async with hass.data[DOMAIN]:
                 job, _ = await hass.async_add_executor_job(read_job, job_id, user.id)
-                status = await hass.async_add_executor_job(lambda: retouch_status(job, photo[9:], start=True))
+                status = await hass.async_add_executor_job(
+                    lambda: retouch_status(job, edit[2], start=True, studio=edit[1] == "studio")
+                )
             return self.json(status, status_code=202)
         if job_id and photo == "titelbild":
             job, order = await hass.async_add_executor_job(read_job, job_id, user.id)
@@ -381,10 +383,12 @@ class RezeptView(HomeAssistantView):
             })
         if photo is not None:
             job, order = await hass.async_add_executor_job(read_job, job_id, user.id)
-            if photo.startswith("retusche-") and COVER.fullmatch(photo[9:]):
+            if edit := re.fullmatch(r"(retusche|studio)-([0-9a-f]{64})", photo):
                 async with hass.data[DOMAIN]:
                     await hass.async_add_executor_job(read_job, job_id, user.id)
-                    return self.json(await hass.async_add_executor_job(retouch_status, job, photo[9:]))
+                    return self.json(await hass.async_add_executor_job(
+                        lambda: retouch_status(job, edit[2], studio=edit[1] == "studio")
+                    ))
             if COVER.fullmatch(photo):
                 path = await hass.async_add_executor_job(cover_path, job, photo)
                 return web.FileResponse(path, headers={"Cache-Control": "private, no-store"})
@@ -467,7 +471,7 @@ async def async_setup_entry(hass, entry):
     await panel_custom.async_register_panel(
         hass, frontend_url_path=DOMAIN, webcomponent_name="rezeptimport-panel",
         sidebar_title="Rezeptimport", sidebar_icon="mdi:book-open-page-variant",
-        module_url="/api/rezeptimport-panel.js?v=7", require_admin=True,
+        module_url="/api/rezeptimport-panel.js?v=8", require_admin=True,
     )
     lock = hass.data[DOMAIN] = asyncio.Lock()
     last_food_sync = None

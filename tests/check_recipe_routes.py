@@ -145,6 +145,16 @@ async def run():
             assert not (task / "ergebnis").exists()
             assert (await (await client.get(edit_path)).json())["titelbild"] == edited["titelbild"]
             assert (await client.get(base + "/" + edited["titelbild"])).status == 200
+            studio_path = base + "/studio-" + token
+            queued = await client.post(studio_path)
+            assert queued.status == 202 and (await queued.json())["status"] == "wartet"
+            studio_task = folder / ("studio-" + token)
+            assert (studio_task / "quelle.jpg").read_bytes() == (task / "quelle.jpg").read_bytes()
+            (studio_task / "ergebnis").write_bytes(image.getvalue())
+            module.write_json(studio_task / "status.json", {"status": "fertig"})
+            studio = await (await client.get(studio_path)).json()
+            assert studio["status"] == "fertig"
+            assert (await client.get(base + "/" + studio["titelbild"])).status == 200
             editable = {**draft, "titelbild": token}
             first = await (await client.put(base, json=editable)).json()
             second = await (await client.put(base, json={**editable, "titel": "Feines Kartoffelpüree"})).json()
