@@ -471,7 +471,7 @@ async def async_setup_entry(hass, entry):
     await panel_custom.async_register_panel(
         hass, frontend_url_path=DOMAIN, webcomponent_name="rezeptimport-panel",
         sidebar_title="Rezeptimport", sidebar_icon="mdi:book-open-page-variant",
-        module_url="/api/rezeptimport-panel.js?v=8", require_admin=True,
+        module_url="/api/rezeptimport-panel.js?v=9", require_admin=True,
     )
     lock = hass.data[DOMAIN] = asyncio.Lock()
     last_food_sync = None

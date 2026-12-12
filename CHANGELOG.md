@@ -1,5 +1,9 @@
 # Änderungen
 
+## 0.3.6
+
+- CodexInHA schätzt fehlende Nährwerte in einem separaten Schritt nach, wenn Zutatenmengen und Portionen vorliegen. Nährwerte aus der Vorlage haben Vorrang. Die Vorschau weist auf fehlende Werte hin.
+
 ## 0.3.5
 
 - Mealie erhält jede Zutatenüberschrift einmal am Anfang ihres Abschnitts. Zutaten ohne eindeutige Gruppe stehen zuerst.

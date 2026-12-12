@@ -448,6 +448,9 @@ class RezeptimportPanel extends HTMLElement {
     hint.className = "match";
     hint.setAttribute("role", "status");
     fieldset.append(hint);
+    if (!Object.keys(draft.naehrwerte || {}).length) {
+      hint.textContent = "Für diesen Entwurf liegen keine Nährwerte vor. Prüfe Zutatenmengen und Portionszahl.";
+    }
     const checkValues = () => {
       hint.textContent = "Bitte die Nährwerte pro Portion nach der Änderung kontrollieren.";
     };
