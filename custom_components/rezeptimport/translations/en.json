@@ -59,6 +59,7 @@
       "worker_start_timeout": "The worker did not respond in time after the app started. Wait briefly or check the CodexInHA log."
     },
     "abort": {
+      "reauth_successful": "The Mealie API token has been renewed.",
       "single_instance_allowed": "Recipe Import is already configured.",
       "reconfigure_successful": "Mealie connection updated."
     }

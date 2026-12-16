@@ -123,6 +123,8 @@ class RezeptView(HomeAssistantView):
                 except ImportErrorMessage as err:
                     self.check_auth(hass, err)
                     raise web.HTTPConflict(text=str(err)) from err
+            if api is not None and api.updated_food_catalog is not None and hass.data.get(DOMAIN) is locks:
+                hass.data[FOOD_CATALOG] = api.updated_food_catalog
             return self.json({"titel": result["name"], "slug": result["slug"], "offene_utensilien": pending,
                               "nur_titelbild": result.get("nur_titelbild", False)})
         if job_id is not None or not request.content_type.startswith("multipart/"):

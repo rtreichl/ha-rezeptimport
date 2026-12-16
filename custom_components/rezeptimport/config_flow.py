@@ -35,7 +35,9 @@ class RezeptimportConfigFlow(ConfigFlow, domain="rezeptimport"):
                 api = Mealie(async_get_clientsession(self.hass), base, token)
                 account = await api.request("GET", "/users/self")
                 if isinstance(account, dict) and account.get("id"):
-                    return self.async_update_reload_and_abort(entry, data_updates={"token": token})
+                    return self.async_update_reload_and_abort(
+                        entry, data_updates={"token": token}, reason="reauth_successful",
+                    )
                 errors["base"] = "cannot_connect"
             except ValueError:
                 errors["base"] = "invalid_settings"

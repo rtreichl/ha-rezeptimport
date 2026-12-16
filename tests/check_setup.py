@@ -238,7 +238,9 @@ async def run():
     flow._get_reauth_entry = flow._get_reconfigure_entry
     assert (await flow.async_step_reauth({}))["step_id"] == "reauth_confirm"
     assert (await flow.async_step_reauth_confirm({"token": "denied"}))["errors"]["base"] == "invalid_auth"
-    assert (await flow.async_step_reauth_confirm({"token": "new"}))["data_updates"] == {"token": "new"}
+    assert await flow.async_step_reauth_confirm({"token": "new"}) == {
+        "data_updates": {"token": "new"}, "reason": "reauth_successful",
+    }
     form = await flow.async_step_user()
     assert form["description_placeholders"]["worker_status"] == "missing"
     assert (await flow.async_step_user({"url": "file:///test", "token": "my-test"}))["errors"]["base"] == "invalid_settings"

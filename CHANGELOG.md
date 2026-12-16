@@ -1,5 +1,12 @@
 # Änderungen
 
+## 0.4.1
+
+- Automatisches Speichern erhält den Eingabefokus und die getippten Zutatennamen. Änderungen während des Speicherns werden anschließend gespeichert.
+- Home Assistant bestätigt die Erneuerung des Mealie-Tokens mit einer übersetzten Meldung.
+- Der Worker beendet wiederholt unterbrochene Aufträge nach drei Versuchen.
+- Mehrere neue Zutaten nutzen denselben Katalogabruf. Der Importer übernimmt den aktualisierten Katalog nach dem Import.
+
 ## 0.4.0
 
 - Entwürfe werden automatisch gespeichert. Änderungen aus verschiedenen Browser-Tabs werden anhand der gespeicherten Version geprüft.

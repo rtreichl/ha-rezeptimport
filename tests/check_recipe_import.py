@@ -148,10 +148,11 @@ draft["titelbild"] = "a" * 64
 job_id = uuid.uuid4().hex
 stored = None
 image_uploads = 0
+catalog_reads = 0
 creates = 0
 counts = dict()
 async def handle(request):
-    global stored, image_uploads, creates
+    global stored, image_uploads, creates, catalog_reads
     assert request.headers["Authorization"] == "Bearer mock"
     path = request.match_info["path"]
     method = request.method
@@ -178,6 +179,7 @@ async def handle(request):
             food_id = str(uuid.uuid4())
             food_records[food_id] = {"id": food_id, "name": name}
             return web.json_response(food_records[food_id], status=201)
+        catalog_reads += 1
         return web.json_response({"items": list(food_records.values()), "total": len(food_records)})
     if path == "recipes/create/zip":
         creates += 1
@@ -252,10 +254,13 @@ async def run():
         stored.clear()
         recreated, _ = await publish(api, draft, job_id, "Testperson", cover, confirmed=True)
         assert recreated["image"] and creates == 2
-        fresh = [{**avocado, "mealie_food_create": True}]
+        fresh = [{**avocado, "mealie_food_create": True}, {"name": "Kaki", "mealie_food_create": True}]
+        reads = catalog_reads
         first = await api.approved_foods(fresh)
+        assert catalog_reads == reads + 1
+        assert api.updated_food_catalog[0][first["avocado"]["id"]] == "Avocado"
         second = await api.approved_foods(fresh)
-        assert first == second and counts["Avocado"] == 1
+        assert first == second and counts["Avocado"] == counts["Kaki"] == 1
         linked_payload = recipe_data(
             {**draft, "zutaten": fresh}, uuid.uuid4().hex, {}, [], [], [], [],
             has_cover=False, approved_foods=first,

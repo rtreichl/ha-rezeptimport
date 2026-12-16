@@ -51,6 +51,7 @@ class Mealie:
         self.session = session
         self.base = base
         self.headers = {"Authorization": f"Bearer {token}"}
+        self.updated_food_catalog = None
 
     async def request(self, method, path, *, missing=False, **kwargs):
         try:
@@ -82,9 +83,9 @@ class Mealie:
 
     async def approved_foods(self, rows):
         created = {}
+        indexed = index_foods(await self.foods())
         for name in unique_names(row["name"] for row in rows if row.get("mealie_food_create")):
-            matches = await self.foods()
-            candidate = link_ingredients({"zutaten": [{"name": name}]}, index_foods(matches))["zutaten"][0]
+            candidate = link_ingredients({"zutaten": [{"name": name}]}, indexed)["zutaten"][0]
             if candidate["mealie_status"] == "mehrdeutig":
                 raise ImportErrorMessage(f"Bitte die Mealie-Zutat für „{name}“ ausdrücklich auswählen.")
             if candidate["mealie_food_id"]:
@@ -95,12 +96,16 @@ class Mealie:
                 except MealieHTTPError as err:
                     if err.status not in (400, 409, 422):
                         raise
-                    fixture = link_ingredients({"zutaten": [{"name": name}]}, index_foods(await self.foods()))
+                    indexed = index_foods(await self.foods())
+                    fixture = link_ingredients({"zutaten": [{"name": name}]}, indexed)
                     food_id = fixture["zutaten"][0]["mealie_food_id"]
                     if not food_id:
                         raise
                     record = await self.request("GET", f"/foods/{quote(food_id, safe='')}")
+                indexed[0][record["id"]] = record["name"]
+                indexed[1][key(record["name"])].add(record["id"])
             created[key(name)] = record
+        self.updated_food_catalog = indexed
         return created
 
     async def foods(self):

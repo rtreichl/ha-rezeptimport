@@ -23,11 +23,22 @@ jobs:
       - run: bash -n custom_components/rezeptimport/worker/codexinha-worker.sh
       - run: shellcheck custom_components/rezeptimport/worker/codexinha-worker.sh
       - run: bash tests/check_worker_nutrition.sh
+      - run: bash tests/check_worker_attempts.sh
       - run: node --check custom_components/rezeptimport/panel.js
       - run: node --test tests/panel.test.cjs
       - run: python tests/check_recipe_routes.py
       - run: python tests/check_recipe_import.py
       - run: python tests/check_setup.py
+  panel-browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install --prefix "$RUNNER_TEMP/panel-test" playwright@1.58.2
+      - run: "$RUNNER_TEMP/panel-test/node_modules/.bin/playwright install --with-deps chromium"
+      - run: NODE_PATH="$RUNNER_TEMP/panel-test/node_modules" node tests/panel.browser.cjs
   hassfest:
     runs-on: ubuntu-latest
     steps:

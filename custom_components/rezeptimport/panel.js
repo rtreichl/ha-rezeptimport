@@ -411,7 +411,8 @@ class RezeptimportPanel extends HTMLElement {
     let storedVersion = result.gespeicherte_version;
     const saveDraft = async (publishRequested, automatic = false) => {
       if (this.busy || !form.checkValidity()) return false;
-        const savedEditCount = editCount;
+      const savedEditCount = editCount;
+      const submittedRows = rows.slice();
       clearTimeout(this.autosaveTimer);
       if (publishRequested && (cover.busy || cover.pending)) {
         feedback.textContent = "Bereite das gewählte Titelbild auf oder verwerfe die Bildauswahl.";
@@ -421,8 +422,10 @@ class RezeptimportPanel extends HTMLElement {
       publish.disabled = true;
       this.busy = true;
       this.renderPages();
-      form.inert = true;
-      addIngredient.disabled = true;
+      if (!automatic) {
+        form.inert = true;
+        addIngredient.disabled = true;
+      }
       feedback.textContent = publishRequested ? "Mealie wird geprüft …" : "Entwurf wird gespeichert …";
       try {
         const response = await this.request("/" + id, {method: "PUT", keepalive: automatic && !this.isConnected,
@@ -436,7 +439,7 @@ class RezeptimportPanel extends HTMLElement {
             naehrwerte: Object.fromEntries(Object.entries(nutrition).filter(([, row]) => row.input.value)
               .map(([field, row]) => [field, {wert: row.input.valueAsNumber, herkunft: row.source}])),
             ...this.coverSelection(cover),
-            urspruengliche_url: source.value || null, zutaten: rows.map(row => ({
+            urspruengliche_url: source.value || null, zutaten: submittedRows.map(row => ({
               name: row.name.value, menge: row.menge.value ? row.menge.valueAsNumber : null,
               mealie_food_choice: row.foodChoice.value || null,
               mealie_food_create: row.createFood.checked,
@@ -448,13 +451,16 @@ class RezeptimportPanel extends HTMLElement {
         const saved = await response.json();
         storedVersion = saved.gespeicherte_version;
         this.dirty = editCount !== savedEditCount;
-        saved.entwurf.zutaten.forEach((item, index) => {
-          rows[index].name.value = item.name;
-          rows[index].item = item;
-          rows[index].createLabel.hidden = item.mealie_status !== "offen";
-          this.showMatch(rows[index].match, item);
-          this.showChoices(rows[index].foodChoice, item.mealie_food_candidates || [], item.mealie_food_choice);
-        });
+        if (!this.dirty) {
+          saved.entwurf.zutaten.forEach((item, index) => {
+            const row = submittedRows[index];
+            if (!automatic) row.name.value = item.name;
+            row.item = {...item, name: row.name.value};
+            row.createLabel.hidden = item.mealie_status !== "offen";
+            this.showMatch(row.match, item);
+            this.showChoices(row.foodChoice, item.mealie_food_candidates || [], item.mealie_food_choice);
+          });
+        }
         if (publishRequested) {
           const result = await (await this.request(`/${id}/mealie?version=${saved.version}`, {method: "POST"})).json();
           feedback.textContent = result.nur_titelbild
@@ -476,8 +482,10 @@ class RezeptimportPanel extends HTMLElement {
       } finally {
         this.busy = false;
         this.renderPages();
-        form.inert = false;
-        addIngredient.disabled = false;
+        if (!automatic) {
+          form.inert = false;
+          addIngredient.disabled = false;
+        }
         save.disabled = false;
         publish.disabled = false;
         if (this.dirty && editCount !== savedEditCount) {

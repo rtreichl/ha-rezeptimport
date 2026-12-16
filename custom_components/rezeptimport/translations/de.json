@@ -59,6 +59,7 @@
       "worker_start_timeout": "Der Worker hat nach dem App-Start nicht rechtzeitig geantwortet. Warte kurz oder prüfe das CodexInHA-Protokoll."
     },
     "abort": {
+      "reauth_successful": "Der Mealie-API-Token wurde erneuert.",
       "single_instance_allowed": "Rezeptimport ist bereits eingerichtet.",
       "reconfigure_successful": "Mealie-Verbindung aktualisiert."
     }
