@@ -45,7 +45,8 @@ def link_ingredients(draft, food_catalog=None):
         preferred = VARIANTS.get(variant)
         linked_id = item.get("mealie_food_id")
         # A canonical name written by the previous pass must keep its association.
-        matches = {linked_id} if foods.get(linked_id) == original else None
+        choice = item.get("mealie_food_choice")
+        matches = {linked_id} if not choice and foods.get(linked_id) == original else None
         matches = matches or (names.get(preferred) if preferred else None)
         matches = matches or names.get(variant) or alternatives.get(variant, set())
         item["mealie_food_candidates"] = [
@@ -54,7 +55,6 @@ def link_ingredients(draft, food_catalog=None):
         ] if len(matches) > 1 else []
         item["mealie_food_id"] = None
         item["mealie_status"] = "mehrdeutig" if matches else "offen" if food_catalog is not None else "katalog_fehlt"
-        choice = item.get("mealie_food_choice")
         if choice and choice not in matches:
             item["mealie_status"] = "auswahl_fehlt"
         elif choice or len(matches) == 1:
