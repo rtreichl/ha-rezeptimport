@@ -14,6 +14,7 @@ async function run() {
       const panel = document.createElement("rezeptimport-panel");
       window.saves = [];
       window.replies = [];
+      window.keepalive = [];
       let lastSaveId;
       let version = "0";
       let lastReply;
@@ -24,8 +25,14 @@ async function run() {
         if (options?.method !== "PUT") return {json: async () => null};
         const draft = JSON.parse(options.body);
         window.saves.push(draft);
+        window.keepalive.push(options.keepalive);
         return {json: () => new Promise((resolve, reject) => {
           window.replies.push(() => {
+            if (window.unavailable) {
+              window.unavailable = false;
+              reject(Object.assign(new Error("Not found"), {status: 404}));
+              return;
+            }
             if (draft.speicher_id !== lastSaveId) {
               if (draft.gespeicherte_version !== version) {
                 reject(Object.assign(new Error("Conflict"), {status: 409}));
@@ -89,9 +96,15 @@ async function run() {
     await page.getByText("Speicherung nicht bestätigt. Neuer Versuch folgt automatisch.").waitFor();
     await page.waitForFunction(() => window.saves.length === 5);
     assert.deepEqual(await page.evaluate(() => window.saves.at(-1)), await page.evaluate(() => window.saves.at(-2)));
+    await page.evaluate(() => {
+      window.unavailable = true;
+      window.replies.shift()();
+    });
+    await page.waitForFunction(() => window.saves.length === 6);
+    assert.deepEqual(await page.evaluate(() => window.saves.at(-1)), await page.evaluate(() => window.saves.at(-2)));
     await title.fill("Neuere Eingabe");
     await page.evaluate(() => window.replies.shift()());
-    await page.waitForFunction(() => window.saves.length === 6);
+    await page.waitForFunction(() => window.saves.length === 7);
     assert.deepEqual(await page.evaluate(() => [window.saves.at(-1).titel, window.saves.at(-1).gespeicherte_version]),
       ["Neuere Eingabe", "4"]);
     await page.evaluate(() => window.replies.shift()());
@@ -99,7 +112,24 @@ async function run() {
     assert.equal(await names.count(), 3);
     await title.fill("");
     await page.getByText("Nicht gespeichert. Bitte „Titel“ prüfen.").waitFor();
-    assert.equal(await page.evaluate(() => window.saves.length), 6);
+    assert.equal(await page.evaluate(() => window.saves.length), 7);
+    await page.getByRole("button", {name: "Entwurf speichern"}).click();
+    assert.equal(await title.evaluate(el => el.getRootNode().activeElement === el), true);
+
+    await title.fill("A");
+    await page.waitForFunction(() => window.saves.length === 8);
+    await title.fill("Alles gespeichert");
+    await page.evaluate(() => {
+      window.detachedPanel = document.querySelector("rezeptimport-panel");
+      window.detachedPanel.remove();
+      window.replies.shift()();
+    });
+    await page.waitForFunction(() => window.saves.length === 9);
+    assert.deepEqual(await page.evaluate(() => [
+      window.saves.at(-1).titel, window.saves.at(-1).gespeicherte_version, window.keepalive.at(-1),
+    ]), ["Alles gespeichert", "6", true]);
+    await page.evaluate(() => window.replies.shift()());
+    await page.waitForFunction(() => !window.detachedPanel.dirty);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

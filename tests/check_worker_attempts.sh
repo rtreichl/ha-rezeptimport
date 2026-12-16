@@ -12,6 +12,15 @@ done
 if begin_attempt "$task"; then exit 1; fi
 jq -e '.status == "fehler"' "$task/status.json"
 
+mkdir "$task/corrupt" "$task/next"
+for invalid in '' '{' 'null' '{"status":"liest","versuche":"1"}'; do
+  printf '%s' "$invalid" > "$task/corrupt/status.json"
+  if begin_attempt "$task/corrupt"; then exit 1; fi
+  jq -e '.status == "fehler" and (.meldung | contains("beschädigt"))' "$task/corrupt/status.json"
+done
+begin_attempt "$task/next"
+jq -e '.status == "liest" and .versuche == 1' "$task/next/status.json"
+
 printf '%s\n' '{"status":"liest","versuche":2}' > "$task/status.json"
 expected=$(cat "$task/status.json")
 ln -s /dev/full "$task/status.tmp"

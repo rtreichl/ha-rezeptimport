@@ -43,8 +43,14 @@ status() {
 begin_attempt() {
   local task=$1 attempts=0
   if [[ -f "$task/status.json" ]]; then
-    attempts=$(jq -er '(.versuche // 0) | select(type == "number" and . >= 0 and floor == .)' "$task/status.json") || exit 1
-    [[ -n "$attempts" ]] || exit 1
+    if ! attempts=$(jq -ers '
+      select(length == 1) | .[0] |
+      select(type == "object" and (.status == "wartet" or .status == "liest")) |
+      (.versuche // 0) | select(type == "number" and . >= 0 and floor == .) | [., 3] | min
+    ' "$task/status.json"); then
+      status "$task" '{"status":"fehler","meldung":"Der Auftragsstatus ist beschädigt. Starte den Auftrag erneut."}' || exit 1
+      return 1
+    fi
   fi
   if [[ $attempts -ge 3 ]]; then
     status "$task" '{"status":"fehler","meldung":"Der Worker wurde während dieses Auftrags mehrfach unterbrochen."}' || exit 1

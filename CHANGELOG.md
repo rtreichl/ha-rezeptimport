@@ -1,5 +1,12 @@
 # Änderungen
 
+## 0.4.3
+
+- Änderungen während eines laufenden Speichervorgangs werden auch beim Verlassen des Panels nachgespeichert.
+- Ein vorübergehender HTTP-404 unterbricht die Wiederholung eines unbestätigten Speichervorgangs nicht.
+- Ein beschädigter Auftragsstatus lässt nur den betroffenen Auftrag fehlschlagen. Bei einem Schreibfehler hält der Worker weiterhin an.
+- Beim manuellen Speichern springt der Fokus zum ersten ungültigen Feld. Die HACS- und hassfest-Actions sind auf feste Commits gesetzt.
+
 ## 0.4.2
 
 - Automatisches Speichern überspringt vollständig leere neue Zutatenzeilen und zeigt ungültige Felder an.

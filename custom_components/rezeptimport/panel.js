@@ -23,8 +23,8 @@ class RezeptimportPanel extends HTMLElement {
 
   disconnectedCallback() {
     window.removeEventListener("beforeunload", this.warnBeforeUnload);
-    if (this.dirty && !this.busy) this.flushDraft?.();
     clearTimeout(this.autosaveTimer);
+    if (this.dirty && !this.busy) this.flushDraft?.();
     clearTimeout(this.timer);
     this.urls.forEach(URL.revokeObjectURL);
     this.urls = [];
@@ -432,6 +432,7 @@ class RezeptimportPanel extends HTMLElement {
         const label = invalid.labels?.[0]?.textContent.trim();
         feedback.textContent = label ? "Nicht gespeichert. Bitte „" + label + "“ prüfen." :
           "Nicht gespeichert. Bitte die Eingaben prüfen.";
+        if (!automatic) invalid.focus();
         return false;
       }
       const savedEditCount = editCount;
@@ -513,7 +514,7 @@ class RezeptimportPanel extends HTMLElement {
         }
         return true;
       } catch (error) {
-        retry = !!pendingSave && (!error.status || error.status >= 500);
+        retry = !!pendingSave && (!error.status || error.status === 404 || error.status >= 500);
         if (retry) this.dirty = true;
         if (!retry) pendingSave = undefined;
         feedback.textContent = retry ? "Speicherung nicht bestätigt. Neuer Versuch folgt automatisch." :
@@ -528,10 +529,13 @@ class RezeptimportPanel extends HTMLElement {
         }
         save.disabled = false;
         publish.disabled = false;
-        if (this.isConnected && (retry || (this.dirty && editCount !== savedEditCount))) {
+        const newerEdits = this.dirty && editCount !== savedEditCount;
+        if (this.isConnected && (retry || newerEdits)) {
           clearTimeout(this.autosaveTimer);
           this.autosaveTimer = setTimeout(() => this.flushDraft?.(), retry ? retryDelay : 900);
           if (retry) retryDelay = Math.min(retryDelay * 2, 30000);
+        } else if (newerEdits) {
+          this.flushDraft?.();
         }
       }
     };
