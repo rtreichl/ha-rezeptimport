@@ -38,6 +38,8 @@ sys.modules["homeassistant.helpers.event"] = ModuleType("homeassistant.helpers.e
 sys.modules["homeassistant.helpers.event"].async_track_time_interval = lambda *args: None
 
 module = importlib.import_module("rezeptimport")
+jobs = importlib.import_module("rezeptimport.jobs")
+views = importlib.import_module("rezeptimport.views")
 image = io.BytesIO()
 Image.new("RGB", (380, 400), "tan").save(image, "JPEG")
 draft = dict(titel="Kartoffelpüree", zutaten=[{"name":"Kartoffeln","menge":1,"einheit":"kg"}],
@@ -59,7 +61,7 @@ def check_cleanup():
             (folder / "auftrag.json").write_text("{}")
             (folder / "seite-1.jpg").write_bytes(b"fixture")
             if confirmed:
-                module.mark_imported(folder)
+                jobs.mark_imported(folder)
             old = now - days * 86400
             for file in folder.iterdir():
                 os.utime(file, (old, old))
@@ -81,7 +83,8 @@ def check_cleanup():
         fd = os.open(locked, os.O_RDONLY)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            module.clean_queue(root, now)
+            for path in jobs.queue_jobs(root):
+                jobs.clean_job(path, now)
             assert not imported.exists() and not stale.exists()
             assert all(path.exists() for path in (recent_import, recent, recently_used, locked, unrelated, alias))
         finally:
@@ -91,31 +94,31 @@ def check_cleanup():
 
 async def run():
     with tempfile.TemporaryDirectory() as queue:
-        module.QUEUE = Path(queue)
-        job = module.create_job([("jpg", image.getvalue())], "owner")
-        queued_path = module.QUEUE / job / "auftrag.json"
+        jobs.QUEUE = Path(queue)
+        job = jobs.create_job([("jpg", image.getvalue())], "owner")
+        queued_path = jobs.QUEUE / job / "auftrag.json"
         order = json.loads(queued_path.read_text(encoding="utf-8"))
         order["created"] -= 900
-        module.write_json(queued_path, order)
-        assert module.job_status(job, "owner")["status"] == "wartet"
-        folder = module.QUEUE / job
-        module.write_json(folder / "status.json", {"status": "fertig"})
-        module.write_json(folder / "entwurf.json", draft)
-        view = module.RezeptView()
+        jobs.write_json(queued_path, order)
+        assert jobs.job_status(job, "owner")["status"] == "wartet"
+        folder = jobs.QUEUE / job
+        jobs.write_json(folder / "status.json", {"status": "fertig"})
+        jobs.write_json(folder / "entwurf.json", draft)
+        view = views.RezeptView()
         received = []
         async def mock_mealie(hass):
             return None
-        async def mock_publish(api, draft, job_id, uploader, cover, *, confirmed, load_cover):
+        async def mock_publish(api, draft, job_id, uploader, cover, *, confirmed, load_cover, locks):
             if confirmed:
                 raise module.ImportErrorMessage("Dieses Rezept wurde bereits importiert.")
             received.append((draft, job_id, uploader, cover))
             return {"name": draft["titel"], "slug": "kartoffelpuree"}, ""
-        module.publish = mock_publish
+        views.publish = mock_publish
         view.mealie = mock_mealie
         async def executor(fn, *args):
             return fn(*args)
         app = web.Application()
-        app["hass"] = SimpleNamespace(data={module.DOMAIN: asyncio.Lock()}, async_add_executor_job=executor)
+        app["hass"] = SimpleNamespace(data={module.DOMAIN: jobs.JobLocks()}, async_add_executor_job=executor)
         @web.middleware
         async def auth(request, handler):
             request["user"] = SimpleNamespace(is_admin=True, id=request.headers.get("owner", "owner"), name="Testperson")
@@ -137,7 +140,7 @@ async def run():
             base = root + "/" + job
             original = await client.get(base + "/seite-1.jpg-vorschau")
             assert original.status == 200 and original.content_type == "image/jpeg", await original.text()
-            response = await client.post(base + "/titelbild", json={"seite":"seite-1.jpg","ecken":module.FULL_FRAME})
+            response = await client.post(base + "/titelbild", json={"seite":"seite-1.jpg","ecken":views.FULL_FRAME})
             assert response.status == 200, await response.text()
             token = (await response.json())["titelbild"]
             assert (await client.get(base + "/" + token, headers={"owner": "other"})).status == 404
@@ -148,7 +151,7 @@ async def run():
             queued = await client.post(edit_path)
             assert queued.status == 202 and (await queued.json())["status"] == "wartet"
             assert (task / "quelle.jpg").is_file()
-            module.write_json(task / "status.json", {"status": "fertig"})
+            jobs.write_json(task / "status.json", {"status": "fertig"})
             (task / "ergebnis").write_bytes(image.getvalue())
             edited = await (await client.get(edit_path)).json()
             assert edited["status"] == "fertig"
@@ -156,21 +159,21 @@ async def run():
             assert (await (await client.get(edit_path)).json())["titelbild"] == edited["titelbild"]
             assert (await client.get(base + "/" + edited["titelbild"])).status == 200
             studio_path = base + "/studio-" + token
-            module.heartbeat_mtime = lambda heartbeat: time.time()
-            module.worker_current = lambda: False
+            jobs.heartbeat_mtime = lambda heartbeat: time.time()
+            jobs.worker_current = lambda: False
             rejected = await (await client.post(studio_path)).json()
             assert rejected["status"] == "fehler" and "alten Version" in rejected["meldung"]
-            module.worker_current = lambda: True
+            jobs.worker_current = lambda: True
             queued = await client.post(studio_path)
             assert queued.status == 202 and (await queued.json())["status"] == "wartet"
             studio_task = folder / ("studio-" + token)
             assert (studio_task / "quelle.jpg").read_bytes() == (task / "quelle.jpg").read_bytes()
             (studio_task / "ergebnis").write_bytes(b"invalid image")
-            module.write_json(studio_task / "status.json", {"status": "fertig"})
+            jobs.write_json(studio_task / "status.json", {"status": "fertig"})
             assert (await (await client.get(studio_path)).json())["status"] == "fehler"
             assert (await (await client.post(studio_path)).json())["status"] == "wartet"
             (studio_task / "ergebnis").write_bytes(image.getvalue())
-            module.write_json(studio_task / "status.json", {"status": "fertig"})
+            jobs.write_json(studio_task / "status.json", {"status": "fertig"})
             studio = await (await client.get(studio_path)).json()
             assert studio["status"] == "fertig"
             assert (await client.get(base + "/" + studio["titelbild"])).status == 200
@@ -178,6 +181,8 @@ async def run():
             first = await (await client.put(base, json=editable)).json()
             without_cover_choice = await (await client.put(base, json={**draft, "titel": "Zwischenstand"})).json()
             assert without_cover_choice["entwurf"]["titelbild"] == token
+            stale = await client.put(base, json={**editable, "gespeicherte_version": first["gespeicherte_version"]})
+            assert stale.status == 409
             second = await (await client.put(base, json={**editable, "titel": "Feines Kartoffelpüree"})).json()
             assert (await client.post(base + "/mealie", params={"version": first["version"]})).status == 409
             result = await client.post(base + "/mealie", params={"version": second["version"]})

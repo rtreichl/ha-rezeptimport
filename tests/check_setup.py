@@ -7,7 +7,8 @@ import tempfile
 import time
 from types import ModuleType, SimpleNamespace
 
-from check_recipe_routes import module
+from check_recipe_routes import jobs, module
+from rezeptimport.ingredients import link_ingredients
 from rezeptimport.worker_files import BUNDLED_WORKER, WORKER_FILES, install_worker_files
 
 
@@ -150,7 +151,7 @@ async def check_codex_setup(root, flow):
     assert calls == ["options", "start", "restart", "start"]
 
     flow.hass.apps[0]["state"] = "started"
-    flow.hass.data = {module.DOMAIN: asyncio.Lock()}
+    flow.hass.data = {module.DOMAIN: jobs.JobLocks()}
     repair_entry = SimpleNamespace(entry_id="test-entry")
     repairs.worker_status = lambda apps: codex_setup.worker_status(apps, heartbeat)
     repairs.setup_worker = config_flow.setup_worker
@@ -201,8 +202,8 @@ async def check_food_sync(root):
         assert module.FOOD_CATALOG not in hass.data
         await tasks[0]
         first = hass.data[module.FOOD_CATALOG]
-        assert module.link_ingredients({"zutaten": [{"name": "Ei"}]}, first)["zutaten"][0]["mealie_food_id"] == "Eier"
-        assert module.link_ingredients({"zutaten": [{"name": "Erdäpfel"}]}, first)["zutaten"][0]["mealie_food_id"] == "Kartoffeln"
+        assert link_ingredients({"zutaten": [{"name": "Ei"}]}, first)["zutaten"][0]["mealie_food_id"] == "Eier"
+        assert link_ingredients({"zutaten": [{"name": "Erdäpfel"}]}, first)["zutaten"][0]["mealie_food_id"] == "Kartoffeln"
         refresh = callbacks[module.timedelta(minutes=5)]
         names[:] = ["Tomaten"]
         now = 3600
@@ -234,6 +235,10 @@ async def run():
     flow.async_update_reload_and_abort = lambda entry, **result: result
     flow.add_suggested_values_to_schema = lambda schema, suggested: schema
     flow._get_reconfigure_entry = lambda: SimpleNamespace(data={"url": "http://old.example", "token": "old"})
+    flow._get_reauth_entry = flow._get_reconfigure_entry
+    assert (await flow.async_step_reauth({}))["step_id"] == "reauth_confirm"
+    assert (await flow.async_step_reauth_confirm({"token": "denied"}))["errors"]["base"] == "invalid_auth"
+    assert (await flow.async_step_reauth_confirm({"token": "new"}))["data_updates"] == {"token": "new"}
     form = await flow.async_step_user()
     assert form["description_placeholders"]["worker_status"] == "missing"
     assert (await flow.async_step_user({"url": "file:///test", "token": "my-test"}))["errors"]["base"] == "invalid_settings"

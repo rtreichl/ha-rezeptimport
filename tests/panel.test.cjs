@@ -43,6 +43,19 @@ test("only dirty drafts ask for confirmation before switching", () => {
   assert.equal(confirmations, 1);
 });
 
+test("switching flushes pending edits and only asks on failure", async () => {
+  const panel = loadPanel();
+  let writes = 0;
+  const state = {
+    dirty: true,
+    flushDraft: async () => ++writes === 1,
+    confirmDraftSwitch: () => false,
+  };
+  assert.equal(await panel.saveBeforeSwitch.call(state), true);
+  assert.equal(await panel.saveBeforeSwitch.call(state), false);
+  assert.equal(writes, 2);
+});
+
 test("photo preparation caps the long edge and encodes a new JPEG", async () => {
   const image = {width: 2000, height: 4000, close() { this.closed = true; }};
   const canvas = {

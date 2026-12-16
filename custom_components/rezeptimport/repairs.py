@@ -41,7 +41,7 @@ class CodexWorkerRepairFlow(RepairsFlow):
                 errors["base"] = "integration_unavailable"
             else:
                 try:
-                    async with lock:
+                    async with lock.for_key("worker"):
                         apps = codex_apps(get_apps_list(self.hass))
                         if self.hass.data.get(DOMAIN) is not lock or len(apps) != 1:
                             errors["base"] = "integration_unavailable"

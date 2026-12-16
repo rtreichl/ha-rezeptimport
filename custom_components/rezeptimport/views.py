@@ -1,0 +1,247 @@
+"""Authenticated HTTP endpoints for the Rezeptimport panel."""
+import re
+import time
+
+from aiohttp import web
+from homeassistant.components.http import HomeAssistantView
+from homeassistant.components.http.const import KEY_HASS, KEY_HASS_USER
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from PIL import Image, UnidentifiedImageError
+
+from .const import DOMAIN, FOOD_CATALOG
+from .cover import FULL_FRAME
+from .draft_fields import NUTRIENTS, TOOL_VARIANTS, UNIT_VARIANTS, display_draft
+from .ingredients import key, link_ingredients
+from .jobs import (
+    COVER, JOB, MAX_PAGES, MAX_PHOTO, PHOTO, cover_path, create_job, draft_revision,
+    job_status, mark_imported, open_drafts, photo_extension, preview_file,
+    read_cover, read_job, retouch_status, save_cover, validate_draft, write_json,
+)
+from .mealie import ImportErrorMessage, Mealie, MealieHTTPError, publish
+from .worker_files import WORKER_HEARTBEAT, heartbeat_mtime
+
+class RezeptView(HomeAssistantView):
+    """Autorisierter Zugriff auf einen Rezeptauftrag."""
+
+    url = "/api/rezeptimport"
+    extra_urls = ["/api/rezeptimport/{job_id}", "/api/rezeptimport/{job_id}/{photo}"]
+    name = "api:rezeptimport"
+
+    @staticmethod
+    def context(request):
+        hass, user = request.app[KEY_HASS], request[KEY_HASS_USER]
+        if not user.is_admin:
+            raise web.HTTPForbidden()
+        if not hass.data.get(DOMAIN, False):
+            raise web.HTTPServiceUnavailable()
+        return hass, user
+
+    @staticmethod
+    async def mealie(hass):
+        entry = next(iter(hass.config_entries.async_entries(DOMAIN)), None)
+        if entry is None or not {"url", "token"} <= entry.data.keys():
+            raise ImportErrorMessage("Bitte die Mealie-Verbindung unter Rezeptimport → Neu konfigurieren einrichten.")
+        base, token = entry.data["url"], entry.data["token"]
+        return Mealie(async_get_clientsession(hass), base, token)
+
+    async def post(self, request, job_id=None, photo=None):
+        hass, user = self.context(request)
+        if job_id is not None and not JOB.fullmatch(job_id):
+            raise web.HTTPNotFound()
+        if job_id and photo and (edit := re.fullmatch(r"(retusche|studio)-([0-9a-f]{64})", photo)):
+            async with hass.data[DOMAIN].for_key(job_id):
+                job, _ = await hass.async_add_executor_job(read_job, job_id, user.id)
+                status = await hass.async_add_executor_job(
+                    lambda: retouch_status(job, edit[2], start=True, studio=edit[1] == "studio")
+                )
+            return self.json(status, status_code=202)
+        if job_id and photo == "titelbild":
+            job, order = await hass.async_add_executor_job(read_job, job_id, user.id)
+            state = await hass.async_add_executor_job(job_status, job_id, user.id, hass.data.get(FOOD_CATALOG))
+            if state["status"] != "fertig":
+                raise web.HTTPConflict(text="Der Entwurf ist noch nicht fertig.")
+            if request.content_type.startswith("multipart/"):
+                reader = await request.multipart()
+                part = await reader.next()
+                if part is None or part.name != "foto":
+                    raise web.HTTPBadRequest(text="Bitte ein Gerichtsfoto wählen.")
+                source = bytearray()
+                while chunk := await part.read_chunk():
+                    source.extend(chunk)
+                    if len(source) > MAX_PHOTO:
+                        raise web.HTTPRequestEntityTooLarge(max_size=MAX_PHOTO, actual_size=len(source))
+                photo_extension(source)
+                corners, rotation = FULL_FRAME, 0
+            else:
+                if request.content_length is None or request.content_length > 4096:
+                    raise web.HTTPBadRequest(text="Ungültige Bildauswahl.")
+                try:
+                    selection = await request.json()
+                except ValueError as err:
+                    raise web.HTTPBadRequest(text="Ungültige Bildauswahl.") from err
+                if not isinstance(selection, dict) or selection.get("seite") not in order["bilder"]:
+                    raise web.HTTPBadRequest(text="Diese Rezeptseite ist nicht verfügbar.")
+                source = await hass.async_add_executor_job((job / selection["seite"]).read_bytes)
+                corners, rotation = selection.get("ecken"), selection.get("drehung", 0)
+            try:
+                async with hass.data[DOMAIN].for_key(job_id):
+                    await hass.async_add_executor_job(read_job, job_id, user.id)
+                    result = await hass.async_add_executor_job(save_cover, job, source, corners, rotation)
+            except (ValueError, Image.DecompressionBombError) as err:
+                raise web.HTTPBadRequest(text=str(err)) from err
+            except (UnidentifiedImageError, OSError) as err:
+                raise web.HTTPBadRequest(text="Das Foto konnte nicht verarbeitet werden.") from err
+            return self.json(result)
+        if job_id and photo == "mealie":
+            lock = hass.data[DOMAIN].for_key(job_id)
+            async with lock:
+                state = await hass.async_add_executor_job(job_status, job_id, user.id, hass.data.get(FOOD_CATALOG))
+                if state["status"] != "fertig":
+                    raise web.HTTPConflict(text="Der Entwurf ist noch nicht fertig.")
+                if request.query.get("version") != draft_revision(state["entwurf"]):
+                    raise web.HTTPConflict(text="Der Entwurf wurde inzwischen geändert. Bitte erneut prüfen und speichern.")
+                try:
+                    job, _ = await hass.async_add_executor_job(read_job, job_id, user.id)
+                    draft = state["entwurf"]
+                    cover = await hass.async_add_executor_job(read_cover, job, draft.get("titelbild"))
+                    api = await self.mealie(hass)
+                    confirmed = await hass.async_add_executor_job((job / "import-bestaetigt").is_file)
+
+                    async def load_original_cover(token):
+                        try:
+                            return await hass.async_add_executor_job(read_cover, job, token)
+                        except web.HTTPNotFound:
+                            return None
+
+                    locks = hass.data[DOMAIN]
+                    async with locks.for_key("title:" + key(draft["titel"])):
+                        result, pending = await publish(
+                            api, draft, job_id, user.name or user.id, cover,
+                            confirmed=confirmed, load_cover=load_original_cover, locks=locks,
+                        )
+                    await hass.async_add_executor_job(mark_imported, job)
+                except ImportErrorMessage as err:
+                    self.check_auth(hass, err)
+                    raise web.HTTPConflict(text=str(err)) from err
+            return self.json({"titel": result["name"], "slug": result["slug"], "offene_utensilien": pending,
+                              "nur_titelbild": result.get("nur_titelbild", False)})
+        if job_id is not None or not request.content_type.startswith("multipart/"):
+            raise web.HTTPBadRequest(text="Fotos als Upload senden.")
+        files = []
+        total_size = 0
+        reader = await request.multipart()
+        async for part in reader:
+            if part.name != "foto" or len(files) >= MAX_PAGES:
+                raise web.HTTPBadRequest(text=f"Maximal {MAX_PAGES} Rezeptseiten pro Auftrag.")
+            buf = bytearray()
+            while chunk := await part.read_chunk():
+                buf.extend(chunk)
+                total_size += len(chunk)
+                if len(buf) > MAX_PHOTO or total_size > 30 * 1024 * 1024:
+                    raise web.HTTPRequestEntityTooLarge(max_size=MAX_PHOTO, actual_size=total_size)
+            files.append((photo_extension(buf), buf))
+        if not files:
+            raise web.HTTPBadRequest(text="Bitte mindestens ein Foto wählen.")
+        if not -2 <= time.time() - await hass.async_add_executor_job(heartbeat_mtime, WORKER_HEARTBEAT) < 20:
+            raise web.HTTPServiceUnavailable(text="CodexInHA antwortet nicht. Prüfe die Home-Assistant-Reparaturen.")
+        async with hass.data[DOMAIN].for_key("queue"):
+            job = await hass.async_add_executor_job(create_job, files, user.id)
+        return self.json({"id": job}, status_code=202)
+
+    async def get(self, request, job_id=None, photo=None):
+        hass, user = self.context(request)
+        if not job_id:
+            return self.json(await hass.async_add_executor_job(open_drafts, user.id))
+        if photo == "katalog":
+            await hass.async_add_executor_job(read_job, job_id, user.id)
+            try:
+                api = await self.mealie(hass)
+                catalog = await api.catalog()
+            except ImportErrorMessage as err:
+                self.check_auth(hass, err)
+                raise web.HTTPConflict(text=str(err)) from err
+            return self.json({
+                "units": [{field: entry.get(field) for field in ("id", "name", "pluralName", "abbreviation", "pluralAbbreviation", "aliases")}
+                          for entry in catalog["units"]],
+                "tools": [entry["name"] for entry in catalog["tools"]],
+                "unit_variants": UNIT_VARIANTS, "tool_variants": TOOL_VARIANTS,
+            })
+        if photo is not None:
+            job, order = await hass.async_add_executor_job(read_job, job_id, user.id)
+            if edit := re.fullmatch(r"(retusche|studio)-([0-9a-f]{64})", photo):
+                async with hass.data[DOMAIN].for_key(job_id):
+                    await hass.async_add_executor_job(read_job, job_id, user.id)
+                    return self.json(await hass.async_add_executor_job(
+                        lambda: retouch_status(job, edit[2], studio=edit[1] == "studio")
+                    ))
+            if COVER.fullmatch(photo):
+                path = await hass.async_add_executor_job(cover_path, job, photo)
+                return web.FileResponse(path, headers={"Cache-Control": "private, no-store"})
+            if photo.endswith("-vorschau") and photo.removesuffix("-vorschau") in order["bilder"]:
+                path = job / photo.removesuffix("-vorschau")
+                try:
+                    data = await hass.async_add_executor_job(preview_file, path)
+                except (OSError, ValueError, Image.DecompressionBombError) as err:
+                    raise web.HTTPBadRequest(text="Für diese Seite konnte keine Bildvorschau erstellt werden.") from err
+                return web.Response(body=data, content_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
+            if not PHOTO.fullmatch(photo):
+                raise web.HTTPNotFound()
+            if photo not in order["bilder"]:
+                raise web.HTTPNotFound()
+            return web.FileResponse(job / photo, headers={"Cache-Control": "private, no-store"})
+        state = await hass.async_add_executor_job(
+            job_status, job_id, user.id, hass.data.get(FOOD_CATALOG)
+        )
+        if state["status"] == "fertig":
+            state["nutrients"] = {field: [label, unit] for field, (label, unit, _) in NUTRIENTS.items()}
+        return self.json(state)
+
+    async def put(self, request, job_id=None, photo=None):
+        hass, user = self.context(request)
+        if not job_id or photo or request.content_length is None or request.content_length > 131072:
+            raise web.HTTPBadRequest(text="Ungültiger Entwurf.")
+        try:
+            draft = await request.json()
+        except ValueError as err:
+            raise web.HTTPBadRequest(text="Ungültiger Entwurf.") from err
+        if not isinstance(draft, dict) or not isinstance(draft.get("titel"), str) or not draft["titel"].strip():
+            raise web.HTTPBadRequest(text="Bitte einen Titel eingeben.")
+        if not JOB.fullmatch(job_id):
+            raise web.HTTPNotFound()
+        if not isinstance(draft.get("zutaten"), list) or not all(
+            isinstance(item, dict) and isinstance(item.get("name"), str)
+            for item in draft["zutaten"]
+        ):
+            raise web.HTTPBadRequest(text="Ungültige Zutatenliste.")
+        editable = ("titel", "beschreibung", "portionen", "dauer", "zeiten", "zutaten", "schritte",
+                    "utensilien", "utensilien_anlegen", "urspruengliche_url", "naehrwerte", "titelbild")
+        async with hass.data[DOMAIN].for_key(job_id):
+            job, _ = await hass.async_add_executor_job(read_job, job_id, user.id)
+            food_catalog = hass.data.get(FOOD_CATALOG)
+            state = await hass.async_add_executor_job(job_status, job_id, user.id, food_catalog)
+            if state["status"] != "fertig":
+                raise web.HTTPConflict(text="Der Entwurf ist noch nicht fertig.")
+            if (expected := draft.get("gespeicherte_version")) is not None and expected != state["gespeicherte_version"]:
+                raise web.HTTPConflict(text="Dieser Entwurf wurde anderswo geändert. Öffne ihn erneut, bevor du speicherst.")
+            changes = {name: draft[name] for name in editable if name in draft}
+            if "zutaten" in changes:
+                # Only carry server-resolved IDs forward for unchanged ingredient names.
+                known = {row["name"]: row.get("mealie_food_id") for row in state["entwurf"]["zutaten"]
+                         if not row.get("mealie_food_choice")}
+                for row in changes["zutaten"]:
+                    row.pop("mealie_food_id", None)
+                    if not row.get("mealie_food_choice") and (food_id := known.get(row["name"].strip())):
+                        row["mealie_food_id"] = food_id
+            draft = {**state["entwurf"], **changes}
+            await hass.async_add_executor_job(validate_draft, job, draft)
+            draft = await hass.async_add_executor_job(link_ingredients, draft, food_catalog)
+            await hass.async_add_executor_job(write_json, job / "entwurf.json", draft)
+        return self.json({"gespeichert": True, "entwurf": draft, "version": draft_revision(display_draft(draft)),
+                          "gespeicherte_version": draft_revision(draft)})
+
+    @staticmethod
+    def check_auth(hass, error):
+        if isinstance(error, MealieHTTPError) and error.status == 401:
+            entries = hass.config_entries.async_entries(DOMAIN)
+            if entries:
+                entries[0].async_start_reauth_if_available(hass)

@@ -86,6 +86,9 @@ assert energy("Energie (kJ/kcal):", "1674/400")["calories"]["wert"] == 100
 assert energy("Energie (kcal/kJ)", "400/1674")["calories"]["wert"] == 100
 grams = source_nutrients({"quellnaehrwerte": [{"feld": "Fett", "wert": "1.125 g", "bezug": "pro Portion"}]})
 assert grams["fatContent"]["wert"] == 1.1
+avocado = {"name": "Avocado", "menge": 3}
+manual = recipe_data({**draft, "zutaten": [avocado]}, uuid.uuid4().hex, {}, [], [], [], [], has_cover=False)
+assert manual["recipeIngredient"][0]["quantity"] == 3 and manual["recipeIngredient"][0]["note"] == "Avocado"
 carrots = catalog([("a", "Karotte", None, ["Möhrchen"]), ("b", "Karotten", None, [])])
 linked = link_ingredients({"zutaten": [{"name": "Möhrchen"}]}, carrots)
 assert link_ingredients(linked, carrots)["zutaten"][0]["mealie_food_id"] == "a"
@@ -168,6 +171,14 @@ async def handle(request):
         return web.json_response({"items": items, "total_pages": 1})
     if path.startswith("foods/"):
         return web.json_response(food_records[path.split("/")[-1]])
+    if path == "foods":
+        if method == "POST":
+            name = (await request.json())["name"]
+            counts[name] = counts.get(name, 0) + 1
+            food_id = str(uuid.uuid4())
+            food_records[food_id] = {"id": food_id, "name": name}
+            return web.json_response(food_records[food_id], status=201)
+        return web.json_response({"items": list(food_records.values()), "total": len(food_records)})
     if path == "recipes/create/zip":
         creates += 1
         part = await (await request.multipart()).next()
@@ -241,6 +252,15 @@ async def run():
         stored.clear()
         recreated, _ = await publish(api, draft, job_id, "Testperson", cover, confirmed=True)
         assert recreated["image"] and creates == 2
+        fresh = [{**avocado, "mealie_food_create": True}]
+        first = await api.approved_foods(fresh)
+        second = await api.approved_foods(fresh)
+        assert first == second and counts["Avocado"] == 1
+        linked_payload = recipe_data(
+            {**draft, "zutaten": fresh}, uuid.uuid4().hex, {}, [], [], [], [],
+            has_cover=False, approved_foods=first,
+        )
+        assert linked_payload["recipeIngredient"][0]["food"]["name"] == "Avocado"
         print("HTTP integration fixture passed: structured import, image retry and duplicate protection.")
 
 asyncio.run(run())

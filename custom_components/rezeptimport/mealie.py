@@ -13,7 +13,7 @@ from uuid import UUID
 from aiohttp import ClientError, FormData
 
 from .draft_fields import NUTRIENTS, match_catalog, recipe_nutrition, recipe_times, unique_names
-from .ingredients import key
+from .ingredients import catalog as index_foods, key, link_ingredients
 
 
 class ImportErrorMessage(Exception):
@@ -80,6 +80,29 @@ class Mealie:
         units, tools = await asyncio.gather(self.entries("/units"), self.entries("/organizers/tools"))
         return {"units": units, "tools": tools}
 
+    async def approved_foods(self, rows):
+        created = {}
+        for name in unique_names(row["name"] for row in rows if row.get("mealie_food_create")):
+            matches = await self.foods()
+            candidate = link_ingredients({"zutaten": [{"name": name}]}, index_foods(matches))["zutaten"][0]
+            if candidate["mealie_status"] == "mehrdeutig":
+                raise ImportErrorMessage(f"Bitte die Mealie-Zutat für „{name}“ ausdrücklich auswählen.")
+            if candidate["mealie_food_id"]:
+                record = await self.request("GET", f"/foods/{quote(candidate['mealie_food_id'], safe='')}")
+            else:
+                try:
+                    record = await self.request("POST", "/foods", json={"name": name})
+                except MealieHTTPError as err:
+                    if err.status not in (400, 409, 422):
+                        raise
+                    fixture = link_ingredients({"zutaten": [{"name": name}]}, index_foods(await self.foods()))
+                    food_id = fixture["zutaten"][0]["mealie_food_id"]
+                    if not food_id:
+                        raise
+                    record = await self.request("GET", f"/foods/{quote(food_id, safe='')}")
+            created[key(name)] = record
+        return created
+
     async def foods(self):
         """Return a complete catalog using Mealie's unpaginated list option."""
         try:
@@ -118,7 +141,7 @@ class Mealie:
             raise
 
 
-def recipe_data(draft, job_id, foods, units, tags, tools, pending_tools, *, has_cover):
+def recipe_data(draft, job_id, foods, units, tags, tools, pending_tools, *, has_cover, approved_foods=None):
     general = []
     sections = {}
     for row in draft["zutaten"]:
@@ -142,6 +165,8 @@ def recipe_data(draft, job_id, foods, units, tags, tools, pending_tools, *, has_
             raise ImportErrorMessage("Bitte leere Zutatenzeilen korrigieren.")
         original = " ".join(filter(None, (str(quantity) if quantity is not None else "", unit, name, note)))
         food = foods.get(row.get("mealie_food_id"))
+        if not food and row.get("mealie_food_create") and approved_foods:
+            food = approved_foods.get(key(name))
         if row.get("mealie_food_choice") and not food:
             raise ImportErrorMessage(f"Die gewählte Mealie-Zutat für „{name}“ fehlt. Bitte die Auswahl aktualisieren.")
         unit_choice = row.get("mealie_unit_choice")
@@ -152,7 +177,7 @@ def recipe_data(draft, job_id, foods, units, tags, tools, pending_tools, *, has_
         else:
             linked_unit, _ = match_catalog(unit, units, unit=True)
         item = {"title": title, "originalText": original}
-        if food or linked_unit:
+        if food or linked_unit or quantity is not None:
             remainder = " · ".join(filter(None, (
                 unit if not linked_unit else None, name if not food else None, note,
             )))
@@ -238,7 +263,7 @@ def verify_recipe(expected, saved):
         raise ImportErrorMessage("Mealie konnte die Zutaten und Einheiten nicht vollständig bestätigen.")
 
 
-async def publish(api, draft, job_id, uploader, cover, *, confirmed=False, load_cover=None):
+async def publish(api, draft, job_id, uploader, cover, *, confirmed=False, load_cover=None, locks=None):
     """Create one recipe and resume a failed image upload on the same recipe."""
     path = f"/recipes/{UUID(job_id)}"
     revision = sha256(json.dumps(draft, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
@@ -264,6 +289,12 @@ async def publish(api, draft, job_id, uploader, cover, *, confirmed=False, load_
 
             if not title or any(not row["name"].strip() for row in draft["zutaten"]) or not draft["zutaten"] or not draft["schritte"]:
                 raise ImportErrorMessage("Bitte Titel, Zutaten und Zubereitungsschritte prüfen.")
+            approved_foods = {}
+            unlinked = [row for row in draft["zutaten"] if row.get("mealie_food_create")
+                        and not row.get("mealie_food_choice") and row.get("mealie_food_id") not in foods]
+            if unlinked:
+                async with (locks.for_key("foods") if locks else asyncio.Lock()):
+                    approved_foods = await api.approved_foods(unlinked)
             tags_path = "/organizers/tags"
             tags_catalog = await api.entries(tags_path)
             tags = [await api.ensure_organizer(tags_path, name, tags_catalog)
@@ -283,6 +314,7 @@ async def publish(api, draft, job_id, uploader, cover, *, confirmed=False, load_
 
             payload = recipe_data(
                 draft, job_id, foods, catalog["units"], tags, list(tools.values()), pending, has_cover=bool(cover),
+                approved_foods=approved_foods,
             )
             confirmation = recipe_confirmation(payload)
             payload["extras"]["rezeptimport_pruefung"] = json.dumps(confirmation)

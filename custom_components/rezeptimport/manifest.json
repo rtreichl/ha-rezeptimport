@@ -1,12 +1,13 @@
 {
   "domain": "rezeptimport",
   "name": "Rezeptimport",
-  "version": "0.3.10",
+  "version": "0.4.0",
   "requirements": ["Pillow>=11.3.0"],
   "dependencies": ["http", "panel_custom"],
   "after_dependencies": ["hassio", "repairs"],
   "config_flow": true,
   "iot_class": "local_polling",
+  "integration_type": "service",
   "documentation": "https://github.com/rtreichl/ha-rezeptimport#readme",
   "issue_tracker": "https://github.com/rtreichl/ha-rezeptimport/issues",
   "codeowners": ["@rtreichl"]

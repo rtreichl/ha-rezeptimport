@@ -1,5 +1,13 @@
 # Änderungen
 
+## 0.4.0
+
+- Entwürfe werden automatisch gespeichert. Änderungen aus verschiedenen Browser-Tabs werden anhand der gespeicherten Version geprüft.
+- Zutaten ohne Katalogtreffer behalten ihre Menge. Fehlende Zutaten können beim Import auf Wunsch in Mealie angelegt werden.
+- Ein abgelehnter Mealie-Token löst die erneute Anmeldung in Home Assistant aus.
+- Uploads, Auftragsverarbeitung und Worker-Reparatur verwenden getrennte Sperren. Home-Assistant-Einrichtung, HTTP-Endpunkte und Dateiverarbeitung liegen in eigenen Modulen.
+- GitHub Actions prüft mit hassfest, der HACS-Validierung, ShellCheck und echtem Home Assistant. Das alte Skript für den Zutatenexport entfällt.
+
 ## 0.3.10
 
 - Ein ausstehendes Titelbild lässt sich auch nach Entwurfsänderungen nachreichen. Ein gelöschtes Mealie-Rezept kann aus einem noch vorhandenen Entwurf erneut importiert werden.

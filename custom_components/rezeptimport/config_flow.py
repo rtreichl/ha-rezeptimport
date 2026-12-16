@@ -23,6 +23,33 @@ class RezeptimportConfigFlow(ConfigFlow, domain="rezeptimport"):
     async def async_step_reconfigure(self, user_input=None):
         return await self.connection_form("reconfigure", user_input, self._get_reconfigure_entry())
 
+    async def async_step_reauth(self, entry_data):
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(self, user_input=None):
+        entry = self._get_reauth_entry()
+        errors = {}
+        if user_input is not None:
+            try:
+                base, token = validate_settings(entry.data["url"], user_input["token"])
+                api = Mealie(async_get_clientsession(self.hass), base, token)
+                account = await api.request("GET", "/users/self")
+                if isinstance(account, dict) and account.get("id"):
+                    return self.async_update_reload_and_abort(entry, data_updates={"token": token})
+                errors["base"] = "cannot_connect"
+            except ValueError:
+                errors["base"] = "invalid_settings"
+            except MealieHTTPError as err:
+                errors["base"] = "invalid_auth" if err.status in (401, 403) else "cannot_connect"
+            except ImportErrorMessage:
+                errors["base"] = "cannot_connect"
+        return self.async_show_form(
+            step_id="reauth_confirm", errors=errors,
+            data_schema=vol.Schema({
+                vol.Required("token"): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
+            }),
+        )
+
     async def connection_form(self, step, user_input, entry=None):
         slug = None
         try:

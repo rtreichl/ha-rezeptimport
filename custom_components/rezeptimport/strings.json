@@ -19,6 +19,11 @@
   },
   "config": {
     "step": {
+      "reauth_confirm": {
+        "title": "Renew Mealie token",
+        "description": "Mealie rejected the stored API token. Enter a valid token for the same instance.",
+        "data": {"token": "Mealie API-Token"}
+      },
       "user": {
         "title": "Rezeptimport",
         "description": "{worker_status}\n\n[CodexInHA installation]({codex_status_url}) · [Worker setup]({worker_docs})\n\nEnter the Mealie base URL and an API token.",
