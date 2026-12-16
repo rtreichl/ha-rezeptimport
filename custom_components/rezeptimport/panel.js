@@ -39,7 +39,7 @@ class RezeptimportPanel extends HTMLElement {
   build() {
     this.root.innerHTML = `
       <style>
-        :host {display:block; min-height:100%; background:var(--primary-background-color); color:var(--primary-text-color)}
+        :host {display:block; min-height:100vh; background:var(--primary-background-color, Canvas); color:var(--primary-text-color, CanvasText); color-scheme:light dark; font:16px system-ui,sans-serif}
         header {display:flex; align-items:center; gap:1rem; padding:.75rem 1rem; border-bottom:1px solid var(--divider-color)}
         h1 {font-size:1.35rem; margin:0}
         main {max-width:62rem; margin:0 auto; padding:1rem}
@@ -73,7 +73,7 @@ class RezeptimportPanel extends HTMLElement {
         [hidden] {display:none!important}
         @media(max-width:700px){.grid{grid-template-columns:1fr}}
       </style>
-      <header><ha-menu-button></ha-menu-button><h1>Rezeptimport</h1></header>
+      <header><button id="menu" type="button" aria-label="Seitenleiste umschalten">☰</button><h1>Rezeptimport</h1></header>
       <main>
         <section>
           <h2>Rezeptfotos</h2>
@@ -97,6 +97,9 @@ class RezeptimportPanel extends HTMLElement {
       this.renderPages();
     });
     this.root.querySelector("#submit").addEventListener("click", () => this.submit());
+    this.root.querySelector("#menu").addEventListener("click", () => {
+      this.dispatchEvent(new CustomEvent("hass-toggle-menu", {bubbles: true, composed: true}));
+    });
     this.root.querySelector("#delete-draft").addEventListener("click", () => this.deleteDraft());
     this.root.querySelector("#drafts").addEventListener("change", async event => {
       if (!event.target.value || this.busy || this.transitioning) return;

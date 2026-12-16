@@ -342,6 +342,30 @@ async function run() {
     assert.equal(await page.evaluate(() => sessionStorage.getItem("rezeptimport-ungespeichert::loeschen")), null);
     assert.deepEqual(await page.evaluate(() => window.deletions), ["/loeschen", "/loeschen"]);
     assert.deepEqual(errors, []);
+
+    await page.evaluate(() => {
+      document.addEventListener("click", event => event.stopImmediatePropagation(), true);
+      const frame = document.createElement("iframe");
+      frame.id = "isolated-panel";
+      document.body.append(frame);
+    });
+    const isolated = await (await page.locator("#isolated-panel").elementHandle()).contentFrame();
+    await isolated.addScriptTag({path: resolve("custom_components/rezeptimport/panel.js")});
+    await isolated.evaluate(async () => {
+      const panel = document.createElement("rezeptimport-panel");
+      panel.coverEditor = async () => {};
+      panel.refreshDrafts = async () => {};
+      panel.request = async (_path, options) => {
+        if (options?.method === "PUT") {
+          return {json: async () => ({entwurf: JSON.parse(options.body), version: "isolated"})};
+        }
+        return {json: async () => ({titel: "Kartoffelpüree"})};
+      };
+      document.body.append(panel);
+      await panel.showDraft("isolated", window.parent.savedDraft);
+    });
+    await isolated.getByRole("button", {name: "Neu in Mealie anlegen"}).click();
+    await isolated.getByText("In Mealie bestätigt: Kartoffelpüree").waitFor();
   } finally {
     await browser.close();
   }

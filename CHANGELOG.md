@@ -1,5 +1,9 @@
 # Änderungen
 
+## 0.4.9
+
+- Das Rezeptimport-Panel läuft in einem eigenen Home-Assistant-Frame, damit globale Klick- und Tastaturhandler anderer Frontend-Erweiterungen das Formular nicht abfangen.
+
 ## 0.4.8
 
 - „Neu in Mealie anlegen“ startet den Import direkt über den Button, auch wenn der Browser das Formular nicht absendet.

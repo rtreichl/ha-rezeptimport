@@ -62,7 +62,7 @@ async def async_setup_entry(hass, entry):
         hass, frontend_url_path=DOMAIN, webcomponent_name="rezeptimport-panel",
         sidebar_title="Rezeptimport", sidebar_icon="mdi:book-open-page-variant",
         module_url=f"/api/rezeptimport-panel.js?v={version}",
-        require_admin=True,
+        require_admin=True, embed_iframe=True,
     )
     locks = hass.data[DOMAIN] = jobs.JobLocks()
     last_food_sync = None

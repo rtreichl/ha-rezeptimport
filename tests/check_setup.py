@@ -74,7 +74,7 @@ async def execute(function, *args):
 
 async def check_worker_setup(root):
     async def register_panel(*args, **kwargs):
-        pass
+        assert kwargs["embed_iframe"] and kwargs["require_admin"]
 
     destination = root / "share" / "rezeptimport-worker"
     module.install_worker_files = lambda: install_worker_files(destination)
