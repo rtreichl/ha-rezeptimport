@@ -22,7 +22,9 @@
       "reauth_confirm": {
         "title": "Renew Mealie token",
         "description": "Mealie rejected the stored API token. Enter a valid token for the same instance.",
-        "data": {"token": "Mealie API-Token"}
+        "data": {
+          "token": "Mealie API-Token"
+        }
       },
       "user": {
         "title": "Rezeptimport",
@@ -49,14 +51,6 @@
         }
       }
     },
-    "worker": {
-      "worker_outdated": "CodexInHA is using an older worker version. Enable worker setup to start the current version.",
-      "missing": "CodexInHA is missing. Install the CodexInHA app.",
-      "stopped": "CodexInHA is installed and stopped.",
-      "worker_missing": "CodexInHA is running and the recipe worker has yet to respond.",
-      "ready": "The CodexInHA recipe worker is ready.",
-      "supervisor_unavailable": "The Supervisor app list is currently unavailable."
-    },
     "error": {
       "invalid_settings": "Enter a valid Mealie URL and API token.",
       "invalid_auth": "Mealie rejected the API token.",
@@ -68,5 +62,13 @@
       "single_instance_allowed": "Recipe Import is already configured.",
       "reconfigure_successful": "Mealie connection updated."
     }
+  },
+  "common": {
+    "worker_worker_outdated": "CodexInHA is using an older worker version. Enable worker setup to start the current version.",
+    "worker_missing": "CodexInHA is missing. Install the CodexInHA app.",
+    "worker_stopped": "CodexInHA is installed and stopped.",
+    "worker_worker_missing": "CodexInHA is running and the recipe worker has yet to respond.",
+    "worker_ready": "The CodexInHA recipe worker is ready.",
+    "worker_supervisor_unavailable": "The Supervisor app list is currently unavailable."
   }
 }

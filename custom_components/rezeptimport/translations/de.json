@@ -22,7 +22,9 @@
       "reauth_confirm": {
         "title": "Mealie-Token erneuern",
         "description": "Mealie hat den gespeicherten API-Token abgelehnt. Gib einen gültigen Token für dieselbe Instanz ein.",
-        "data": {"token": "Mealie API-Token"}
+        "data": {
+          "token": "Mealie API-Token"
+        }
       },
       "user": {
         "title": "Rezeptimport",
@@ -49,14 +51,6 @@
         }
       }
     },
-    "worker": {
-      "worker_outdated": "CodexInHA verwendet eine ältere Worker-Version. Aktiviere „CodexInHA-Worker einrichten“, um die aktuelle Version zu starten.",
-      "missing": "CodexInHA fehlt. Installiere die CodexInHA-App.",
-      "stopped": "CodexInHA ist installiert und gestoppt.",
-      "worker_missing": "CodexInHA läuft. Der Rezept-Worker antwortet noch nicht.",
-      "ready": "Der CodexInHA-Rezept-Worker ist bereit.",
-      "supervisor_unavailable": "Die App-Liste des Supervisors ist derzeit nicht verfügbar."
-    },
     "error": {
       "invalid_settings": "Gib eine gültige Mealie-URL und einen API-Token ein.",
       "invalid_auth": "Mealie hat den API-Token abgelehnt.",
@@ -68,5 +62,13 @@
       "single_instance_allowed": "Rezeptimport ist bereits eingerichtet.",
       "reconfigure_successful": "Mealie-Verbindung aktualisiert."
     }
+  },
+  "common": {
+    "worker_worker_outdated": "CodexInHA verwendet eine ältere Worker-Version. Aktiviere „CodexInHA-Worker einrichten“, um die aktuelle Version zu starten.",
+    "worker_missing": "CodexInHA fehlt. Installiere die CodexInHA-App.",
+    "worker_stopped": "CodexInHA ist installiert und gestoppt.",
+    "worker_worker_missing": "CodexInHA läuft. Der Rezept-Worker antwortet noch nicht.",
+    "worker_ready": "Der CodexInHA-Rezept-Worker ist bereit.",
+    "worker_supervisor_unavailable": "Die App-Liste des Supervisors ist derzeit nicht verfügbar."
   }
 }

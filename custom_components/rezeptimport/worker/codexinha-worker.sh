@@ -84,6 +84,7 @@ estimate_nutrition() {
       --output-schema "$job/naehrwerte-schema.tmp" -o "$job/naehrwerte.tmp" -
   ) >> "$job/auslesung.log" 2>&1 &&
     jq -e 'type == "object" and any(.[]; type == "number" and . >= 0 and . <= 1000000)' "$job/naehrwerte.tmp" >/dev/null; then
+    # shellcheck disable=SC2016 # jq expands its own variables.
     filter='
       .geschaetzte_naehrwerte = (
         ($estimate[0] | with_entries(select(.value | type == "number" and . >= 0 and . <= 1000000))) +

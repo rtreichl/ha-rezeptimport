@@ -34,6 +34,8 @@ http.StaticPathConfig = None
 sys.modules["homeassistant.components.http.const"].KEY_HASS = "hass"
 sys.modules["homeassistant.components.http.const"].KEY_HASS_USER = "user"
 sys.modules["homeassistant.helpers.aiohttp_client"].async_get_clientsession = lambda hass: None
+sys.modules["homeassistant.helpers.config_validation"] = ModuleType("homeassistant.helpers.config_validation")
+sys.modules["homeassistant.helpers.config_validation"].config_entry_only_config_schema = lambda domain: None
 sys.modules["homeassistant.helpers.event"] = ModuleType("homeassistant.helpers.event")
 sys.modules["homeassistant.helpers.event"].async_track_time_interval = lambda *args: None
 

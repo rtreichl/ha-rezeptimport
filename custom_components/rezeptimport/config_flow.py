@@ -106,8 +106,8 @@ class RezeptimportConfigFlow(ConfigFlow, domain="rezeptimport"):
                 "url": url, "setup_worker": bool(slug and (user_input or {}).get("setup_worker"))
             }.items() if value},
         )
-        translations = await async_get_translations(self.hass, self.hass.config.language, "config", {"rezeptimport"})
-        status_key = f"component.rezeptimport.config.worker.{worker}"
+        translations = await async_get_translations(self.hass, self.hass.config.language, "common", {"rezeptimport"})
+        status_key = f"component.rezeptimport.common.worker_{worker}"
         return self.async_show_form(
             step_id=step, data_schema=schema, errors=errors,
             description_placeholders={"codex_status_url": "https://github.com/LayerTM/CodexInHA#installation",
