@@ -1,5 +1,10 @@
 # Änderungen
 
+## 0.4.6
+
+- Eine laufende Bildvorschau blockiert den Mealie-Import nicht. Ein noch unbestätigter Bildausschnitt wird ausdrücklich gemeldet.
+- Das Panel zeigt getrennt an, ob der Entwurf gespeichert oder das Rezept in Mealie angelegt wird. Bei ausbleibender Antwort wird der Importknopf wieder freigegeben.
+
 ## 0.4.5
 
 - Während eines Foto-Uploads oder Entwurfswechsels ist der alte Entwurf gesperrt. Schlägt der Upload fehl, lässt er sich wieder bearbeiten.

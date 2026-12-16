@@ -86,7 +86,7 @@ class RezeptimportPanel extends HTMLElement {
           </label>
         </section>
         <div class="grid" id="result" hidden>
-          <section><h2>Entwurf</h2><form id="form"></form></section>
+          <section><h2>Entwurf</h2><form id="form"></form><p id="save-status" role="status"></p></section>
           <section id="original"><h2>Originalfotos</h2></section>
         </div>
       </main>`;
@@ -511,9 +511,9 @@ class RezeptimportPanel extends HTMLElement {
     const publish = document.createElement("button");
     publish.type = "submit";
     publish.textContent = "Neu in Mealie anlegen";
-    const feedback = document.createElement("p");
-    feedback.setAttribute("role", "status");
-    form.append(save, " ", publish, feedback);
+    const feedback = this.root.querySelector("#save-status");
+    feedback.textContent = "";
+    form.append(save, " ", publish);
     form.noValidate = true;
     let storedVersion = result.gespeicherte_version;
     let pendingSave;
@@ -544,11 +544,17 @@ class RezeptimportPanel extends HTMLElement {
       saveId: pendingSave?.id,
       newerEdits: pendingSave?.editCount !== editCount,
     });
-    const sendDraft = async (body, keepalive) => {
-      const response = await this.request("/" + id, {method: "PUT", keepalive,
-        headers: {"Content-Type": "application/json"}, body});
-      return response.json();
+    const write = async (path, options, timeout, timeoutMessage) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(new Error(timeoutMessage)), timeout);
+      try {
+        return await (await this.request(path, {...options, signal: controller.signal})).json();
+      } finally {
+        clearTimeout(timer);
+      }
     };
+    const sendDraft = (body, keepalive) => write("/" + id, {method: "PUT", keepalive,
+      headers: {"Content-Type": "application/json"}, body}, 30000, "Home Assistant hat das Speichern nicht bestätigt.");
     const saveDraft = async (publishRequested, automatic = false) => {
       if (this.busy) return false;
       const submittedRows = automatic ? filledRows() : rows.slice();
@@ -564,11 +570,13 @@ class RezeptimportPanel extends HTMLElement {
       }
       const savedEditCount = editCount;
       let retry = false;
-      clearTimeout(this.autosaveTimer);
-      if (publishRequested && (cover.busy || cover.pending)) {
-        feedback.textContent = "Bereite das gewählte Titelbild auf oder verwerfe die Bildauswahl.";
+      let importing = false;
+      if (publishRequested && cover.pending) {
+        feedback.textContent = cover.busy ? "Das Titelbild wird noch aufbereitet. Bitte starte den Import danach erneut."
+          : "Bereite den gewählten Bildausschnitt auf oder wähle „Ohne Titelbild“.";
         return false;
       }
+      clearTimeout(this.autosaveTimer);
       save.disabled = true;
       publish.disabled = true;
       this.busy = true;
@@ -577,7 +585,7 @@ class RezeptimportPanel extends HTMLElement {
         form.inert = true;
         addIngredient.disabled = true;
       }
-      feedback.textContent = publishRequested ? "Mealie wird geprüft …" : "Entwurf wird gespeichert …";
+      feedback.textContent = "Entwurf wird gespeichert …";
       try {
         let saved;
         const keepalive = automatic && !this.isConnected;
@@ -612,7 +620,10 @@ class RezeptimportPanel extends HTMLElement {
           });
         }
         if (publishRequested) {
-          const result = await (await this.request(`/${id}/mealie?version=${saved.version}`, {method: "POST"})).json();
+          importing = true;
+          feedback.textContent = "Rezept wird in Mealie angelegt und geprüft …";
+          const result = await write(`/${id}/mealie?version=${saved.version}`, {method: "POST"}, 90000,
+            "Mealie hat den Import noch nicht bestätigt. Prüfe, ob das Rezept bereits in Mealie steht.");
           feedback.textContent = result.nur_titelbild
             ? "Titelbild in Mealie ergänzt. Änderungen am Rezept kannst du direkt in Mealie speichern."
             : "In Mealie bestätigt: " + result.titel;
@@ -630,8 +641,12 @@ class RezeptimportPanel extends HTMLElement {
         retry = !!pendingSave && (!error.status || error.status === 404 || error.status >= 500);
         if (retry) this.dirty = true;
         if (!retry) pendingSave = undefined;
-        feedback.textContent = retry ? "Speicherung nicht bestätigt. Neuer Versuch folgt automatisch." :
-          "Nicht gespeichert. " + error.message;
+        if (retry && publishRequested) {
+          feedback.textContent = "Speicherung nicht bestätigt. Der Entwurf wird erneut gespeichert. Starte den Mealie-Import danach erneut.";
+        } else {
+          feedback.textContent = retry ? "Speicherung nicht bestätigt. Neuer Versuch folgt automatisch." :
+            (importing ? "Import nicht bestätigt. " : "Nicht gespeichert. ") + error.message;
+        }
         return false;
       } finally {
         const flushAfterDisconnect = this.flushAfterDisconnect;
@@ -934,10 +949,10 @@ class RezeptimportPanel extends HTMLElement {
         base.hidden = false;
         cover.token = result.titelbild;
         cover.selected = true;
-        cover.markDirty();
         baseToken = cover.token;
         comparison.hidden = true;
         cover.pending = false;
+        cover.markDirty();
         feedback.textContent = result.hinweis || "Aufbereitetes Bild ausgewählt.";
       } catch (error) {
         feedback.textContent = error.message;
@@ -1061,10 +1076,10 @@ class RezeptimportPanel extends HTMLElement {
       base.hidden = true;
       cover.token = null;
       cover.selected = true;
-      cover.markDirty();
       baseToken = null;
       comparison.hidden = true;
       cover.pending = false;
+      cover.markDirty();
       feedback.textContent = "Kein Titelbild ausgewählt.";
       showButtons();
     };

@@ -268,6 +268,42 @@ async function run() {
     await page.evaluate(() => window.replies.shift()());
     await page.getByText("Automatisch gespeichert.").waitFor();
     assert.equal(await page.evaluate(() => sessionStorage.getItem("rezeptimport-ungespeichert::test")), null);
+    await page.evaluate(async () => {
+      const panel = document.querySelector("rezeptimport-panel");
+      window.imports = [];
+      panel.coverEditor = async () => {}; // Simulate a preview whose request is still running.
+      panel.request = async (path, options) => {
+        if (options?.method === "PUT") {
+          const draft = JSON.parse(options.body);
+          return {json: async () => ({entwurf: draft, gespeicherte_version: "10", version: "publish-revision"})};
+        }
+        if (options?.method === "POST") {
+          window.imports.push(path);
+          if (window.imports.length === 1) {
+            await new Promise((_, reject) => {
+              options.signal.addEventListener("abort", () => reject(options.signal.reason), {once: true});
+            });
+          }
+          return {json: async () => ({titel: "Kartoffelpüree"})};
+        }
+        return {json: async () => null};
+      };
+      await panel.showDraft("kartoffelpueree", {...window.savedDraft, entwurf: {
+        ...window.savedDraft.entwurf, titel: "Kartoffelpüree",
+      }});
+    });
+    const publish = page.getByRole("button", {name: "Neu in Mealie anlegen"});
+    await publish.click();
+    await page.getByText("Rezept wird in Mealie angelegt und geprüft …").waitFor();
+    assert.equal(await publish.isEnabled(), false);
+    await page.clock.fastForward(90001);
+    await page.getByText(/Mealie hat den Import noch nicht bestätigt/).waitFor();
+    assert.equal(await publish.isEnabled(), true);
+    await publish.click();
+    await page.getByText("In Mealie bestätigt: Kartoffelpüree").waitFor();
+    assert.deepEqual(await page.evaluate(() => window.imports), [
+      "/kartoffelpueree/mealie?version=publish-revision", "/kartoffelpueree/mealie?version=publish-revision",
+    ]);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();
