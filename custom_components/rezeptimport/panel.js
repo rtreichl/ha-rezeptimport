@@ -373,8 +373,8 @@ class RezeptimportPanel extends HTMLElement {
       clearTimeout(this.autosaveTimer);
       this.autosaveTimer = setTimeout(() => this.flushDraft?.(), 900);
     };
-    form.oninput = markDirty;
-    form.onchange = markDirty;
+    form.oninput = null;
+    form.onchange = null;
     form.replaceChildren();
     const title = this.field(form, "Titel", draft.titel);
     title.required = true;
@@ -665,6 +665,8 @@ class RezeptimportPanel extends HTMLElement {
       return save;
     };
     this.flushDraft = () => this.dirty ? trackSave(false, true) : true;
+    form.oninput = markDirty;
+    form.onchange = markDirty;
     if (recovery) markDirty();
     form.onsubmit = event => {
       event.preventDefault();

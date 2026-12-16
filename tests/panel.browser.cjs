@@ -6,6 +6,7 @@ async function run() {
   const browser = await chromium.launch({executablePath: process.env.REZEPTIMPORT_BROWSER || undefined});
   try {
     const page = await browser.newPage();
+    page.setDefaultTimeout(10000);
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
     const url = "https://rezeptimport.test/";
@@ -199,9 +200,10 @@ async function run() {
     await page.getByText("Der Fotoauftrag wurde nicht gefunden.").waitFor();
     assert.equal(await page.evaluate(() => sessionStorage.getItem("rezeptimport-auftrag")), null);
 
-    await page.evaluate(() => {
+    await page.evaluate(async () => {
       const panel = document.querySelector("rezeptimport-panel");
       window.savedDraft.speicher_id = window.saves.at(-1).speicher_id;
+      await panel.showDraft("test", window.savedDraft);
       sessionStorage.setItem("rezeptimport-auftrag", "test");
       panel.preparePhoto = async photo => photo;
       panel.photos = [new File(["test"], "foto.jpg", {type: "image/jpeg"})];
