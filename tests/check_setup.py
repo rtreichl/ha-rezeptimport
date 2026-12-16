@@ -36,7 +36,24 @@ async def translations(*args):
 
 
 stub("homeassistant.helpers.translation", async_get_translations=translations)
-from rezeptimport import codex_setup, config_flow
+issues = {}
+stub("homeassistant.helpers.issue_registry",
+     IssueSeverity=SimpleNamespace(WARNING="warning"),
+     async_create_issue=lambda hass, domain, issue_id, **kwargs: issues.update({issue_id: kwargs}),
+     async_delete_issue=lambda hass, domain, issue_id: issues.pop(issue_id, None))
+
+
+class RepairsFlow:
+    def async_show_form(self, **result):
+        return result
+
+    def async_create_entry(self, **result):
+        issues.pop("codex_worker", None)
+        return result
+
+
+stub("homeassistant.components.repairs", RepairsFlow=RepairsFlow)
+from rezeptimport import codex_setup, config_flow, repairs
 
 
 class FakeMealie:
@@ -61,8 +78,8 @@ async def check_worker_setup(root):
     destination = root / "share" / "rezeptimport-worker"
     module.install_worker_files = lambda: install_worker_files(destination)
     module.panel_custom = SimpleNamespace(async_register_panel=register_panel)
-    hass = SimpleNamespace(data={}, async_add_executor_job=execute)
-    entry = SimpleNamespace(data={}, async_on_unload=lambda callback: None)
+    hass = SimpleNamespace(data={}, apps=[], async_add_executor_job=execute)
+    entry = SimpleNamespace(data={}, entry_id="test-entry", async_on_unload=lambda callback: None)
 
     assert await module.async_setup_entry(hass, entry)
     for name in WORKER_FILES:
@@ -132,6 +149,23 @@ async def check_codex_setup(root, flow):
     assert (await flow.async_step_reconfigure(settings))["data_updates"]["token"] == "my-test"
     assert calls == ["options", "start", "restart", "start"]
 
+    flow.hass.apps[0]["state"] = "started"
+    flow.hass.data = {module.DOMAIN: asyncio.Lock()}
+    repair_entry = SimpleNamespace(entry_id="test-entry")
+    repairs.worker_status = lambda apps: codex_setup.worker_status(apps, heartbeat)
+    repairs.setup_worker = config_flow.setup_worker
+    heartbeat.with_suffix(".sha256").write_text("old", encoding="ascii")
+    await repairs.async_check_worker_issue(flow.hass, repair_entry)
+    assert issues["codex_worker"]["is_fixable"]
+    repair = await repairs.async_create_fix_flow(flow.hass, "codex_worker", None)
+    repair.hass = flow.hass
+    assert (await repair.async_step_init())["step_id"] == "confirm"
+    assert calls == ["options", "start", "restart", "start"]
+    assert (await repair.async_step_confirm({}))["data"] == {}
+    assert calls == ["options", "start", "restart", "start", "restart", "start"]
+    await repairs.async_check_worker_issue(flow.hass, repair_entry)
+    assert "codex_worker" not in issues
+
     async def unavailable(*args):
         raise RuntimeError("Supervisor unavailable")
 
@@ -143,7 +177,7 @@ async def check_codex_setup(root, flow):
 
 async def check_food_sync(root):
     module.install_worker_files = lambda: install_worker_files(root / "food-sync-worker")
-    hass = SimpleNamespace(data={}, async_add_executor_job=execute)
+    hass = SimpleNamespace(data={}, apps=[], async_add_executor_job=execute)
     entry = SimpleNamespace(data={"url": "http://mealie.example", "token": "test-token"},
                             async_on_unload=lambda callback: None)
     callbacks = {}

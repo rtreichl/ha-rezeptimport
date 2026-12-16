@@ -472,6 +472,8 @@ async def async_migrate_entry(hass, entry):
 
 
 async def async_setup_entry(hass, entry):
+    from .repairs import async_check_worker_issue
+
     try:
         await hass.async_add_executor_job(install_worker_files)
     except OSError as err:
@@ -508,7 +510,12 @@ async def async_setup_entry(hass, entry):
         async with lock:
             await hass.async_add_executor_job(clean_queue, QUEUE, time.time())
 
+    async def check_worker(_now):
+        await async_check_worker_issue(hass, entry)
+
     entry.async_on_unload(async_track_time_interval(hass, cleanup, timedelta(minutes=15)))
+    await check_worker(None)
+    entry.async_on_unload(async_track_time_interval(hass, check_worker, timedelta(minutes=1)))
     if {"url", "token"} <= entry.data.keys():
         await refresh_foods()
         entry.async_on_unload(async_track_time_interval(hass, refresh_foods, timedelta(minutes=5)))

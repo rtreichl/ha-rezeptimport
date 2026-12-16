@@ -1,4 +1,22 @@
 {
+  "issues": {
+    "codex_worker": {
+      "title": "Restore the CodexInHA worker",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Restore the CodexInHA worker",
+            "description": "Confirm to start or restart CodexInHA if needed. This can interrupt Codex sessions and running jobs. Recipe Import will then verify that the current worker responds."
+          }
+        },
+        "error": {
+          "integration_unavailable": "Recipe Import requires an active integration and exactly one installed CodexInHA app.",
+          "worker_failed": "CodexInHA could not be configured or started. Check the app log in Home Assistant.",
+          "worker_timeout": "The current worker has not responded. Wait briefly or check the CodexInHA log."
+        }
+      }
+    }
+  },
   "config": {
     "step": {
       "user": {

@@ -27,7 +27,7 @@ Zur manuellen Einrichtung lässt du die Option im Formular aus und ergänzt dies
    nohup bash /share/rezeptimport-worker/codexinha-worker.sh >>/data/rezeptimport-worker.log 2>&1 </dev/null &
    ```
 
-Beim Update aktualisiert Rezeptimport seine Worker-Dateien beim nächsten Start von Home Assistant. Starte CodexInHA danach neu, damit der Worker die neue Skriptversion lädt. Ein vorhandener Eintrag in `init_commands` kann weiterverwendet werden.
+Beim Update aktualisiert Rezeptimport seine Worker-Dateien beim nächsten Start von Home Assistant. Wenn CodexInHA noch eine ältere Worker-Version verwendet oder der Worker ausfällt, erscheint unter **Einstellungen → System → Reparaturen** der Eintrag **CodexInHA-Worker wiederherstellen**. Nach deiner Bestätigung startet Rezeptimport CodexInHA bei Bedarf neu und prüft, ob der aktuelle Worker antwortet.
 
 Über **Neu konfigurieren** kannst du Mealie-URL und Token später ändern. Ein vorhandener Eintrag übernimmt beim Upgrade die Werte aus `/config/rezeptimport-mealie.local.json`, sofern die Datei gültig ist. Prüfe danach die Verbindung über den Importer, bevor du die alte Datei manuell entfernst. Sichere Home-Assistant-Konfiguration und Backups privat, da sie die Zugangsdaten enthalten können.
 

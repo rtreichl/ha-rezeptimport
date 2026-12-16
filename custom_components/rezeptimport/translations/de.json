@@ -1,4 +1,22 @@
 {
+  "issues": {
+    "codex_worker": {
+      "title": "CodexInHA-Worker wiederherstellen",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "CodexInHA-Worker wiederherstellen",
+            "description": "Bestätige die Reparatur, um CodexInHA bei Bedarf zu starten oder neu zu starten. Codex-Sitzungen und laufende Aufträge können dabei unterbrochen werden. Rezeptimport prüft anschließend, ob der aktuelle Worker antwortet."
+          }
+        },
+        "error": {
+          "integration_unavailable": "Rezeptimport benötigt eine aktive Integration und genau eine installierte CodexInHA-App.",
+          "worker_failed": "CodexInHA konnte nicht eingerichtet oder gestartet werden. Prüfe das App-Protokoll in Home Assistant.",
+          "worker_timeout": "Der aktuelle Worker hat noch nicht geantwortet. Warte kurz oder prüfe das CodexInHA-Protokoll."
+        }
+      }
+    }
+  },
   "config": {
     "step": {
       "user": {

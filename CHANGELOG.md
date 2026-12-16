@@ -1,5 +1,9 @@
 # Änderungen
 
+## 0.3.8
+
+- Home Assistant meldet veraltete oder ausgefallene CodexInHA-Worker unter Reparaturen. Nach Bestätigung startet Rezeptimport CodexInHA bei Bedarf und prüft die Antwort des aktuellen Workers.
+
 ## 0.3.7
 
 - Die Nährwertschätzung startet auch dann, wenn der erste Codex-Lauf alle Hauptnährwerte leer lässt.
