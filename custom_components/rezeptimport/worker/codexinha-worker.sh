@@ -150,7 +150,11 @@ while true; do
     esac
     if ! { exec 8<"$job"; } 2>/dev/null; then continue; fi
     if flock -n 8 && [[ -f "$order" ]]; then
-      process "$job"
+      if [[ ! -f "$job/status.json" ]] && (( $(date +%s) - $(stat -c %Y -- "$order") >= 7200 )); then
+        status "$job" '{"status":"fehler","meldung":"Die Wartezeit des Auftrags ist abgelaufen. Lade die Fotos erneut hoch."}'
+      else
+        process "$job"
+      fi
     fi
     exec 8<&-
   done

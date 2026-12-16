@@ -93,6 +93,11 @@ async def run():
     with tempfile.TemporaryDirectory() as queue:
         module.QUEUE = Path(queue)
         job = module.create_job([("jpg", image.getvalue())], "owner")
+        queued_path = module.QUEUE / job / "auftrag.json"
+        order = json.loads(queued_path.read_text(encoding="utf-8"))
+        order["created"] -= 900
+        module.write_json(queued_path, order)
+        assert module.job_status(job, "owner")["status"] == "wartet"
         folder = module.QUEUE / job
         module.write_json(folder / "status.json", {"status": "fertig"})
         module.write_json(folder / "entwurf.json", draft)
@@ -119,11 +124,14 @@ async def run():
             async def wrapped(request):
                 return await method(request, **request.match_info)
             return wrapped
+        app.router.add_get(root, dispatch(view.get))
         app.router.add_get(root + "/{job_id}", dispatch(view.get))
         app.router.add_get(root + "/{job_id}/{photo}", dispatch(view.get))
         app.router.add_post(root + "/{job_id}/{photo}", dispatch(view.post))
         app.router.add_put(root + "/{job_id}", dispatch(view.put))
         async with TestClient(TestServer(app)) as client:
+            assert [row["id"] for row in await (await client.get(root)).json()] == [job]
+            assert await (await client.get(root, headers={"owner": "other"})).json() == []
             base = root + "/" + job
             original = await client.get(base + "/seite-1.jpg-vorschau")
             assert original.status == 200 and original.content_type == "image/jpeg", await original.text()
@@ -155,7 +163,9 @@ async def run():
             assert queued.status == 202 and (await queued.json())["status"] == "wartet"
             studio_task = folder / ("studio-" + token)
             assert (studio_task / "quelle.jpg").read_bytes() == (task / "quelle.jpg").read_bytes()
-            module.write_json(studio_task / "status.json", {"status": "fehler"})
+            (studio_task / "ergebnis").write_bytes(b"invalid image")
+            module.write_json(studio_task / "status.json", {"status": "fertig"})
+            assert (await (await client.get(studio_path)).json())["status"] == "fehler"
             assert (await (await client.post(studio_path)).json())["status"] == "wartet"
             (studio_task / "ergebnis").write_bytes(image.getvalue())
             module.write_json(studio_task / "status.json", {"status": "fertig"})
@@ -169,6 +179,9 @@ async def run():
             result = await client.post(base + "/mealie", params={"version": second["version"]})
             assert result.status == 200, await result.text()
             assert (folder / "import-bestaetigt").is_file()
+            assert await (await client.get(root)).json() == []
+            repeated = await client.post(base + "/mealie", params={"version": second["version"]})
+            assert repeated.status == 409 and "bereits importiert" in await repeated.text()
             [published] = received
             assert published[0]["dauer"]["performTime"] == 45 and published[0]["titel"] == "Feines Kartoffelpüree"
             assert published[1:3] == (job, "Testperson") and published[3].startswith(b"\xff\xd8")

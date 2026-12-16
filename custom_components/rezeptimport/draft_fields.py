@@ -114,25 +114,37 @@ def source_nutrients(draft):
     finished_weight = draft.get("fertiggewicht_gramm")
     for row in draft.get("quellnaehrwerte", []):
         label = key(row["feld"])
+        label_unit = re.search(r"\b(kcal|kj|mg|g)\)?$", label)
+        if label_unit and label not in {"kcal", "kj"}:
+            label = label[:label_unit.start()].rstrip(" (")
         field = next((name for name, (title, _, aliases) in NUTRIENTS.items()
-                      if label in (key(title), key(name), *aliases)), None)
+                      if label in (key(title), key(name), *aliases)
+                      or (name == "calories" and label == "kj")), None)
         if not field:
             continue
         _, target, _ = NUTRIENTS[field]
+        number = r"(?:[1-9]\d{0,2}(?:[. \u00a0\u202f]\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)"
+        basis = key(row["bezug"])
+        value_text = row["wert"].strip()
+        if suffix := re.search(r"\s+(pro\s+(?:rezept|portion|100\s*g))$", value_text, re.IGNORECASE):
+            if basis in {"", "unbekannt"}:
+                basis = key(suffix[1])
+            value_text = value_text[:suffix.start()]
+        measure = None
         if target == "kcal":
-            # Prefer the explicitly printed kCal when the source includes kJ as well.
-            measure = re.search(r"(?<![\d.,<>≤-])(\d+(?:[.,]\d+)?)\s*kcal\b", row["wert"], re.IGNORECASE)
-        else:
-            measure = None
-        measure = measure or re.fullmatch(
-            r"\s*(\d+(?:[.,]\d+)?)\s*(kcal|kj|mg|g)?\s*", row["wert"], re.IGNORECASE,
-        )
+            # Prefer explicitly printed kcal when both energy units are given.
+            measure = re.search(rf"(?<![\d.,<>≤≥+\-])(?<![<>≤≥+\-]\s)({number})\s*(kcal)\b",
+                                value_text, re.IGNORECASE)
+        measure = measure or re.fullmatch(rf"({number})\s*(kcal|kj|mg|g)?", value_text, re.IGNORECASE)
         if not measure:
             continue
-        value = Decimal(measure[1].replace(",", "."))
-        given = "kcal" if measure.lastindex == 1 else (measure[2] or "").lower()
+        raw_number = re.sub(r"[ \u00a0\u202f]", "", measure[1])
+        if re.fullmatch(r"[1-9]\d{0,2}(?:\.\d{3})+(?:,\d+)?", raw_number):
+            raw_number = raw_number.replace(".", "")
+        value = Decimal(raw_number.replace(",", "."))
+        given = (measure[2] or (label_unit[1] if label_unit else "")).lower()
         if not given:
-            if label in {key(field), "kalorien", "kcal"}:
+            if target == "kcal" and label == "kalorien":
                 given = target
             else:
                 continue
@@ -143,7 +155,6 @@ def source_nutrients(draft):
         value *= scale.get((given, target), 1)
         if label in {"salz", "salt"}:
             value /= Decimal("2.5")
-        basis = key(row["bezug"])
         if basis in {"pro rezept", "ganzes rezept", "gesamtes rezept", "gesamt", "gesamtmenge"}:
             if not portions or portions <= 0:
                 continue

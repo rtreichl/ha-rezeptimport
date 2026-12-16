@@ -35,6 +35,8 @@ QUEUE = Path("/share/rezeptimport")
 MAX_PHOTO = 12 * 1024 * 1024
 MAX_PAGES = 6
 MAX_QUEUED = 8
+QUEUE_WAIT_SECONDS = 7200
+WORKER_TASK_TIMEOUT = 600
 PANEL = Path(__file__).with_name("panel.js")
 PHOTO = re.compile(r"seite-[1-6]\.(jpg|png|webp)")
 JOB = re.compile(r"[0-9a-f]{32}")
@@ -119,7 +121,9 @@ def photo_extension(data):
 
 def create_job(photos, owner):
     QUEUE.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if sum(1 for job in QUEUE.glob("*/auftrag.json") if not (job.parent / "status.json").exists()) >= MAX_QUEUED:
+    now = time.time()
+    waiting = (order for order in QUEUE.glob("*/auftrag.json") if not (order.parent / "status.json").exists())
+    if sum(1 for order in waiting if now - heartbeat_mtime(order) < QUEUE_WAIT_SECONDS) >= MAX_QUEUED:
         raise web.HTTPServiceUnavailable(text="Es warten bereits mehrere Aufträge. Bitte später erneut versuchen.")
     job = QUEUE / uuid.uuid4().hex
     job.mkdir(mode=0o700)
@@ -145,13 +149,30 @@ def read_job(job_id, owner):
     return job, order
 
 
+def open_drafts(owner):
+    results = []
+    for path in QUEUE.glob("*/entwurf.json"):
+        job_id = path.parent.name
+        try:
+            job, order = read_job(job_id, owner)
+            if (job / "import-bestaetigt").exists() or expired(job, time.time()):
+                continue
+            draft = json.loads(path.read_text(encoding="utf-8"))
+            results.append({"id": job_id, "titel": draft["titel"], "created": order["created"]})
+        except (web.HTTPNotFound, OSError, ValueError, KeyError):
+            continue
+    return sorted(results, key=lambda row: row["created"], reverse=True)
+
+
 def job_status(job_id, owner, food_catalog=None):
     job, order = read_job(job_id, owner)
     if (path := job / "status.json").exists():
         state = json.loads(path.read_text(encoding="utf-8"))
     else:
         state = {"status": "wartet"}
-    if state["status"] in ("wartet", "liest") and time.time() - order["created"] > 600:
+    if state["status"] == "wartet" and time.time() - order["created"] >= QUEUE_WAIT_SECONDS:
+        state = {"status": "fehler", "meldung": "Die Wartezeit des Auftrags ist abgelaufen. Lade die Fotos erneut hoch."}
+    elif state["status"] == "liest" and time.time() - path.stat().st_mtime > WORKER_TASK_TIMEOUT:
         state = {"status": "fehler", "meldung": "Kein Ergebnis von CodexInHA. Prüfe, ob der Rezept-Worker läuft."}
     if state["status"] == "fertig":
         draft = json.loads((job / "entwurf.json").read_text(encoding="utf-8"))
@@ -227,7 +248,9 @@ def retouch_status(job, source, *, start=False, studio=False):
                 write_json(status_file, status)
             (task / "ergebnis").unlink(missing_ok=True)
         except (OSError, ValueError, Image.DecompressionBombError):
-            return {"status": "fehler", "meldung": "CodexInHA hat eine ungültige Bilddatei zurückgegeben."}
+            status = {"status": "fehler", "meldung": "CodexInHA hat eine ungültige Bilddatei zurückgegeben."}
+            write_json(status_file, status)
+            (task / "ergebnis").unlink(missing_ok=True)
     return status
 
 
@@ -345,6 +368,8 @@ class RezeptView(HomeAssistantView):
                     raise web.HTTPConflict(text="Der Entwurf wurde inzwischen geändert. Bitte erneut prüfen und speichern.")
                 try:
                     job, _ = await hass.async_add_executor_job(read_job, job_id, user.id)
+                    if await hass.async_add_executor_job((job / "import-bestaetigt").is_file):
+                        raise ImportErrorMessage("Dieses Rezept wurde bereits importiert. Änderungen kannst du direkt in Mealie speichern.")
                     draft = state["entwurf"]
                     cover = await hass.async_add_executor_job(read_cover, job, draft.get("titelbild"))
                     api = await self.mealie(hass)
@@ -370,13 +395,16 @@ class RezeptView(HomeAssistantView):
             files.append((photo_extension(buf), buf))
         if not files:
             raise web.HTTPBadRequest(text="Bitte mindestens ein Foto wählen.")
-        job = await hass.async_add_executor_job(create_job, files, user.id)
+        if not -2 <= time.time() - await hass.async_add_executor_job(heartbeat_mtime, WORKER_HEARTBEAT) < 20:
+            raise web.HTTPServiceUnavailable(text="CodexInHA antwortet nicht. Prüfe die Home-Assistant-Reparaturen.")
+        async with hass.data[DOMAIN]:
+            job = await hass.async_add_executor_job(create_job, files, user.id)
         return self.json({"id": job}, status_code=202)
 
     async def get(self, request, job_id=None, photo=None):
         hass, user = self.context(request)
         if not job_id:
-            raise web.HTTPNotFound()
+            return self.json(await hass.async_add_executor_job(open_drafts, user.id))
         if photo == "katalog":
             await hass.async_add_executor_job(read_job, job_id, user.id)
             try:
@@ -441,6 +469,14 @@ class RezeptView(HomeAssistantView):
             if state["status"] != "fertig":
                 raise web.HTTPConflict(text="Der Entwurf ist noch nicht fertig.")
             changes = {name: draft[name] for name in editable if name in draft}
+            if "zutaten" in changes:
+                # Only carry server-resolved IDs forward for unchanged ingredient names.
+                known = {row["name"]: row.get("mealie_food_id") for row in state["entwurf"]["zutaten"]
+                         if not row.get("mealie_food_choice")}
+                for row in changes["zutaten"]:
+                    row.pop("mealie_food_id", None)
+                    if not row.get("mealie_food_choice") and (food_id := known.get(row["name"].strip())):
+                        row["mealie_food_id"] = food_id
             draft = {**state["entwurf"], **changes}
             await hass.async_add_executor_job(validate_draft, job, draft)
             draft = await hass.async_add_executor_job(link_ingredients, draft, food_catalog)
@@ -479,10 +515,14 @@ async def async_setup_entry(hass, entry):
     except OSError as err:
         raise ConfigEntryNotReady(f"Cannot install CodexInHA worker files: {err}") from err
 
+    version = await hass.async_add_executor_job(
+        lambda: json.loads(PANEL.with_name("manifest.json").read_text(encoding="utf-8"))["version"]
+    )
     await panel_custom.async_register_panel(
         hass, frontend_url_path=DOMAIN, webcomponent_name="rezeptimport-panel",
         sidebar_title="Rezeptimport", sidebar_icon="mdi:book-open-page-variant",
-        module_url="/api/rezeptimport-panel.js?v=10", require_admin=True,
+        module_url=f"/api/rezeptimport-panel.js?v={version}",
+        require_admin=True,
     )
     lock = hass.data[DOMAIN] = asyncio.Lock()
     last_food_sync = None
@@ -517,7 +557,7 @@ async def async_setup_entry(hass, entry):
     await check_worker(None)
     entry.async_on_unload(async_track_time_interval(hass, check_worker, timedelta(minutes=1)))
     if {"url", "token"} <= entry.data.keys():
-        await refresh_foods()
+        entry.async_create_background_task(hass, refresh_foods(), "rezeptimport-foods")
         entry.async_on_unload(async_track_time_interval(hass, refresh_foods, timedelta(minutes=5)))
     return True
 

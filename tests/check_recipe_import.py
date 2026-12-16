@@ -20,7 +20,8 @@ package.__path__ = [str(repo / "custom_components/rezeptimport")]
 sys.modules["rezeptimport"] = package
 
 from rezeptimport.cover import FULL_FRAME, load_photo, preview_source, restore_photo
-from rezeptimport.draft_fields import display_draft, match_catalog, NUTRIENTS
+from rezeptimport.draft_fields import display_draft, match_catalog, NUTRIENTS, source_nutrients
+from rezeptimport.ingredients import catalog, link_ingredients
 from rezeptimport.mealie import ImportErrorMessage, Mealie, publish, recipe_data
 
 food = {"id": str(uuid.uuid4()), "name": "Kartoffeln"}
@@ -71,6 +72,19 @@ assert display_draft({**raw, "fertiggewicht_gramm": None})["naehrwerte"].get("fa
 assert match_catalog("g", units, unit=True)[0]["name"] == "Gramm"
 assert match_catalog("Esslöffel", units + [dict(name="Speziallöffel", abbreviation="EL")], unit=True)[0]["name"] == "Esslöffel"
 assert match_catalog("EL", units + [dict(name="Speziallöffel", abbreviation="EL")], unit=True)[1] == "mehrdeutig"
+def energy(label, value, basis="pro rezept"):
+    return source_nutrients({"portionen": 4, "quellnaehrwerte": [{"feld": label, "wert": value, "bezug": basis}]})
+
+
+assert energy("Brennwert", "1.250 kcal pro Rezept", "unbekannt")["calories"]["wert"] == 312
+assert energy("Brennwert", "1.674 kJ")["calories"]["wert"] == 100
+assert energy("Brennwert", "1674") == {}
+assert energy("Brennwert (kJ)", "1674")["calories"]["wert"] == 100
+assert energy("Brennwert", "1 674 kJ / 400 kcal")["calories"]["wert"] == 100
+assert energy("Brennwert", "< 1.250 kcal") == {}
+carrots = catalog([("a", "Karotte", None, ["Möhrchen"]), ("b", "Karotten", None, [])])
+linked = link_ingredients({"zutaten": [{"name": "Möhrchen"}]}, carrots)
+assert link_ingredients(linked, carrots)["zutaten"][0]["mealie_food_id"] == "a"
 grouped = [
     {"name": "Mehl", "gruppe": "Für den Teig"},
     {"name": "Äpfel", "gruppe": "Für die Füllung"},
@@ -193,6 +207,7 @@ async def run():
         assert result["performTime"] == "45" and result["performTimeSeconds"] == 2700
         assert result["nutrition"] == {"calories": "100 kcal", "proteinContent": "2 g", "sodiumContent": "200 mg", "fatContent": "5 g"}
         assert result["settings"]["showNutrition"]
+        assert {"title": "Geschätzte Nährwerte pro Portion", "text": "Eiweiß"} in result["notes"]
         assert [x["name"] for x in result["tags"]] == ["HA-Rezepte-Importer", "Hochgeladen von: Testperson"]
         assert [x["name"] for x in result["tools"]] == ["Kartoffelpresse", "Gelochter Garbehälter"]
         assert [x.get("unit", {}).get("name") if x.get("unit") else None for x in result["recipeIngredient"]] == [
@@ -200,6 +215,12 @@ async def run():
         assert result["recipeIngredient"][0]["note"] == "mehligkochend, geschält und geviertelt"
         assert result["recipeIngredient"][-1]["note"] == "fein gehackt"
         await publish(api, draft, job_id, "Testperson", cover)
+        try:
+            await publish(api, {**draft, "beschreibung": "Nachträglich geändert"}, job_id, "Testperson", cover)
+        except ImportErrorMessage as err:
+            assert "bereits importiert" in str(err)
+        else:
+            raise AssertionError("Edits to an existing import reported as saved")
         assert image_uploads == 2 and creates == 1 and counts == {"Gelochter Garbehälter": 1, "Hochgeladen von: Testperson": 1}
         try:
             await publish(api, draft, uuid.uuid4().hex, "Testperson", cover)

@@ -179,7 +179,9 @@ async def check_food_sync(root):
     module.install_worker_files = lambda: install_worker_files(root / "food-sync-worker")
     hass = SimpleNamespace(data={}, apps=[], async_add_executor_job=execute)
     entry = SimpleNamespace(data={"url": "http://mealie.example", "token": "test-token"},
-                            async_on_unload=lambda callback: None)
+                            async_on_unload=lambda callback: None,
+                            async_create_background_task=lambda hass, coro, name: tasks.append(asyncio.create_task(coro)))
+    tasks = []
     callbacks = {}
     module.async_track_time_interval = lambda hass, callback, interval: callbacks.update({interval: callback})
     original_request = module.Mealie.request
@@ -196,6 +198,8 @@ async def check_food_sync(root):
     module.Mealie.request = request
     try:
         assert await module.async_setup_entry(hass, entry)
+        assert module.FOOD_CATALOG not in hass.data
+        await tasks[0]
         first = hass.data[module.FOOD_CATALOG]
         assert module.link_ingredients({"zutaten": [{"name": "Ei"}]}, first)["zutaten"][0]["mealie_food_id"] == "Eier"
         assert module.link_ingredients({"zutaten": [{"name": "Erdäpfel"}]}, first)["zutaten"][0]["mealie_food_id"] == "Kartoffeln"

@@ -5,13 +5,14 @@ import io
 import json
 import re
 import zipfile
+from hashlib import sha256
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 from uuid import UUID
 
 from aiohttp import ClientError, FormData
 
-from .draft_fields import match_catalog, recipe_nutrition, recipe_times, unique_names
+from .draft_fields import NUTRIENTS, match_catalog, recipe_nutrition, recipe_times, unique_names
 from .ingredients import key
 
 
@@ -173,6 +174,10 @@ def recipe_data(draft, job_id, foods, units, tags, tools, pending_tools, *, has_
     if has_cover:
         extras["rezeptimport_titelbild"] = draft["titelbild"]
     if nutrition:
+        estimated = [NUTRIENTS[field][0] for field, row in draft["naehrwerte"].items()
+                     if row["herkunft"] == "geschätzt"]
+        if estimated:
+            notes.append({"title": "Geschätzte Nährwerte pro Portion", "text": ", ".join(estimated)})
         extras["rezeptimport_naehrwertquellen"] = json.dumps(
             {field: row["herkunft"] for field, row in draft["naehrwerte"].items()}, ensure_ascii=False,
         )
@@ -236,6 +241,7 @@ def verify_recipe(expected, saved):
 async def publish(api, draft, job_id, uploader, cover):
     """Create one recipe and resume a failed image upload on the same recipe."""
     path = f"/recipes/{UUID(job_id)}"
+    revision = sha256(json.dumps(draft, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     try:
         existing = await api.request("GET", path, missing=True)
         confirmation = None
@@ -246,11 +252,15 @@ async def publish(api, draft, job_id, uploader, cover):
                 raise ImportErrorMessage("In Mealie gibt es bereits ein Rezept mit diesem Titel.")
 
             catalog = await api.catalog()
-            foods = {}
-            for food_id in sorted({row["mealie_food_id"] for row in draft["zutaten"] if row.get("mealie_food_id")}):
-                food = await api.request("GET", f"/foods/{quote(food_id, safe='')}", missing=True)
-                if food:
-                    foods[food_id] = food
+            food_ids = sorted({row["mealie_food_id"] for row in draft["zutaten"] if row.get("mealie_food_id")})
+            limit = asyncio.Semaphore(5)
+
+            async def get_food(food_id):
+                async with limit:
+                    return await api.request("GET", f"/foods/{quote(food_id, safe='')}", missing=True)
+
+            records = await asyncio.gather(*(get_food(food_id) for food_id in food_ids))
+            foods = {food_id: food for food_id, food in zip(food_ids, records) if food}
 
             if not title or any(not row["name"].strip() for row in draft["zutaten"]) or not draft["zutaten"] or not draft["schritte"]:
                 raise ImportErrorMessage("Bitte Titel, Zutaten und Zubereitungsschritte prüfen.")
@@ -276,6 +286,7 @@ async def publish(api, draft, job_id, uploader, cover):
             )
             confirmation = recipe_confirmation(payload)
             payload["extras"]["rezeptimport_pruefung"] = json.dumps(confirmation)
+            payload["extras"]["rezeptimport_revision"] = revision
             data = FormData()
             data.add_field("archive", zip_payload(payload), filename="rezept.zip", content_type="application/zip")
             slug = await api.request("POST", "/recipes/create/zip", data=data)
@@ -286,6 +297,9 @@ async def publish(api, draft, job_id, uploader, cover):
         extras = existing.get("extras") or {}
         if extras.get("rezeptimport_job") != job_id:
             raise ImportErrorMessage("Mealie konnte das gespeicherte Rezept nicht eindeutig bestätigen.")
+        if confirmation is None and extras.get("rezeptimport_revision") != revision:
+            if extras.get("rezeptimport_revision") or existing.get("image") or not extras.get("rezeptimport_titelbild"):
+                raise ImportErrorMessage("Dieses Rezept wurde bereits importiert. Änderungen kannst du direkt in Mealie speichern.")
         if confirmation is None and extras.get("rezeptimport_pruefung"):
             confirmation = json.loads(extras["rezeptimport_pruefung"])
         if confirmation:

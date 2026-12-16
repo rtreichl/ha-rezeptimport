@@ -68,6 +68,9 @@ class RezeptimportPanel extends HTMLElement {
           <ol id="pages"></ol>
           <button id="submit" class="primary" disabled>Auslesen</button>
           <p id="status" role="status" aria-live="polite"></p>
+          <label id="draft-picker" hidden>Offene Entwürfe
+            <select id="drafts"><option value="">Entwurf öffnen …</option></select>
+          </label>
         </section>
         <div class="grid" id="result" hidden>
           <section><h2>Entwurf</h2><form id="form"></form></section>
@@ -80,6 +83,12 @@ class RezeptimportPanel extends HTMLElement {
       this.renderPages();
     });
     this.root.querySelector("#submit").addEventListener("click", () => this.submit());
+    this.root.querySelector("#drafts").addEventListener("change", event => {
+      if (!event.target.value || this.busy) return;
+      clearTimeout(this.timer);
+      sessionStorage.setItem("rezeptimport-auftrag", event.target.value);
+      this.poll(event.target.value);
+    });
   }
 
   status(message) {
@@ -107,6 +116,7 @@ class RezeptimportPanel extends HTMLElement {
       list.append(row);
     });
     this.root.querySelector("#submit").disabled = this.busy || !this.photos.length;
+    this.root.querySelector("#drafts").disabled = !!this.busy;
   }
 
   async request(path, options = {}) {
@@ -120,15 +130,48 @@ class RezeptimportPanel extends HTMLElement {
     this.restored = true;
     const id = sessionStorage.getItem("rezeptimport-auftrag");
     if (id) this.poll(id);
+    this.refreshDrafts();
+  }
+
+  async refreshDrafts() {
+    try {
+      const drafts = await (await this.request("")).json();
+      if (!this.isConnected) return;
+      const select = this.root.querySelector("#drafts");
+      select.replaceChildren(new Option("Entwurf öffnen …", ""));
+      for (const draft of drafts) select.append(new Option(draft.titel, draft.id));
+      select.value = sessionStorage.getItem("rezeptimport-auftrag") || "";
+      this.root.querySelector("#draft-picker").hidden = !drafts.length;
+    } catch (error) {
+      console.warn("Rezeptimport konnte offene Entwürfe nicht laden:", error.message);
+    }
   }
 
   async submit() {
-    const body = new FormData();
-    this.photos.forEach(photo => body.append("foto", photo));
     this.busy = true;
     this.renderPages();
-    this.status("Fotos werden hochgeladen …");
     try {
+      this.status("Fotos werden für den Upload vorbereitet …");
+      const body = new FormData();
+      for (const photo of this.photos) {
+        const bitmap = await createImageBitmap(photo, {imageOrientation: "from-image"});
+        const canvas = document.createElement("canvas");
+        const scale = Math.min(1, 2500 / Math.max(bitmap.width, bitmap.height));
+        canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+        canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+        try {
+          const context = canvas.getContext("2d", {alpha: false});
+          context.fillStyle = "#fff";
+          context.fillRect(0, 0, canvas.width, canvas.height);
+          context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        } finally {
+          bitmap.close();
+        }
+        const prepared = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", 0.92));
+        if (!prepared) throw new Error("Ein Rezeptfoto konnte nicht vorbereitet werden.");
+        body.append("foto", prepared, "rezeptfoto.jpg");
+      }
+      this.status("Fotos werden hochgeladen …");
       const {id} = await (await this.request("", {method: "POST", body})).json();
       this.photos = [];
       sessionStorage.setItem("rezeptimport-auftrag", id);
@@ -158,6 +201,7 @@ class RezeptimportPanel extends HTMLElement {
       else {
         this.status("Entwurf fertig.");
         await this.showDraft(id, result);
+        this.refreshDrafts();
       }
     } catch (error) {
       this.busy = false;
@@ -204,14 +248,20 @@ class RezeptimportPanel extends HTMLElement {
     form.append(unitList);
     let catalog = null;
     const unitMatch = row => this.showUnitMatch(row, catalog);
-    const rows = draft.zutaten.map((item, index) => {
+    const ingredientList = document.createElement("div");
+    const addIngredient = document.createElement("button");
+    addIngredient.type = "button";
+    addIngredient.textContent = "Zutat hinzufügen";
+    form.append(ingredientList, addIngredient);
+    const rows = [];
+    const addRow = item => {
       const row = document.createElement("fieldset");
       const legend = document.createElement("legend");
-      legend.textContent = "Zutat " + (index + 1);
+      legend.textContent = "Zutat";
       const fields = document.createElement("div");
       fields.className = "fields";
       row.append(legend, fields);
-      form.append(row);
+      ingredientList.append(row);
       const inputs = {
         name: this.field(fields, "Zutat", item.name),
         menge: this.field(fields, "Menge", item.menge, false, "number"),
@@ -219,6 +269,7 @@ class RezeptimportPanel extends HTMLElement {
         gruppe: this.field(fields, "Abschnitt (bei eindeutiger Zuordnung)", item.gruppe),
         notiz: this.field(row, "Notiz", item.notiz),
       };
+      inputs.name.required = true;
       const match = document.createElement("p");
       match.className = "match";
       const foodChoice = this.catalogSelect(row, "Mealie-Zutat auswählen");
@@ -236,13 +287,28 @@ class RezeptimportPanel extends HTMLElement {
       row.append(unitStatus);
       inputs.einheit.setAttribute("list", unitList.id);
       const fieldsRow = {...inputs, match, item, unitStatus, foodChoice, unitChoice};
+      const removeIngredient = document.createElement("button");
+      removeIngredient.type = "button";
+      removeIngredient.textContent = "Zutat entfernen";
+      removeIngredient.addEventListener("click", () => {
+        rows.splice(rows.indexOf(fieldsRow), 1);
+        row.remove();
+        form.dispatchEvent(new Event("rezeptimport-ingredients-changed"));
+      });
+      row.append(removeIngredient);
       this.showChoices(unitChoice, [], item.mealie_unit_choice);
       inputs.einheit.addEventListener("input", () => {
         unitChoice.value = "";
         unitMatch(fieldsRow);
       });
       unitMatch(fieldsRow);
+      rows.push(fieldsRow);
       return fieldsRow;
+    };
+    draft.zutaten.forEach(addRow);
+    addIngredient.addEventListener("click", () => {
+      addRow({}).name.focus();
+      form.dispatchEvent(new Event("rezeptimport-ingredients-changed"));
     });
     const steps = this.field(form, "Schritte (ein Schritt pro Zeile)", draft.schritte.join("\n"), true);
     const tools = this.field(form, "Utensilien (eins pro Zeile)", draft.utensilien.join("\n"), true);
@@ -291,12 +357,14 @@ class RezeptimportPanel extends HTMLElement {
     form.onsubmit = async (event) => {
       event.preventDefault();
       const publishRequested = event.submitter === publish;
-      if (cover.busy || cover.pending) {
+      if (publishRequested && (cover.busy || cover.pending)) {
         feedback.textContent = "Bereite das gewählte Titelbild auf oder verwerfe die Bildauswahl.";
         return;
       }
       save.disabled = true;
       publish.disabled = true;
+      ingredientList.inert = true;
+      addIngredient.disabled = true;
       feedback.textContent = publishRequested ? "Mealie wird geprüft …" : "Entwurf wird gespeichert …";
       try {
         const response = await this.request("/" + id, {method: "PUT", headers: {"Content-Type": "application/json"},
@@ -326,13 +394,20 @@ class RezeptimportPanel extends HTMLElement {
         if (publishRequested) {
           const result = await (await this.request(`/${id}/mealie?version=${saved.version}`, {method: "POST"})).json();
           feedback.textContent = "In Mealie bestätigt: " + result.titel;
+          sessionStorage.removeItem("rezeptimport-auftrag");
+          this.refreshDrafts();
           if (result.offene_utensilien?.length) {
             feedback.textContent += " · Als Notiz übernommen: " + result.offene_utensilien;
           }
-        } else feedback.textContent = "Entwurf in Home Assistant gespeichert.";
+        } else {
+          feedback.textContent = "Entwurf in Home Assistant gespeichert.";
+          this.refreshDrafts();
+        }
       } catch (error) {
         feedback.textContent = error.message;
       } finally {
+        ingredientList.inert = false;
+        addIngredient.disabled = false;
         save.disabled = false;
         publish.disabled = false;
       }
@@ -455,9 +530,11 @@ class RezeptimportPanel extends HTMLElement {
       hint.textContent = "Bitte die Nährwerte pro Portion nach der Änderung kontrollieren.";
     };
     portions.addEventListener("change", checkValues);
-    ingredients.forEach(ingredient => {
-      [ingredient.name, ingredient.menge, ingredient.einheit, ingredient.notiz].forEach(input =>
-        input.addEventListener("change", checkValues));
+    form.addEventListener("rezeptimport-ingredients-changed", checkValues);
+    form.addEventListener("change", event => {
+      if (ingredients.some(row => [row.name, row.menge, row.einheit, row.notiz].includes(event.target))) {
+        checkValues();
+      }
     });
     if (draft.quellnaehrwerte?.length) {
       const details = document.createElement("details");

@@ -1,5 +1,13 @@
 # Änderungen
 
+## 0.3.9
+
+- Korrigiert Energieangaben mit Tausendertrennzeichen und liest die Einheit aus Wert oder Beschriftung.
+- Verhindert irreführende Importbestätigungen bei nachträglichen Änderungen und erhält bestätigte Zutatenzuordnungen.
+- Erlaubt neue Zutatenzeilen und das Entfernen vorhandener Zeilen. Der Entwurf lässt sich während der Studioerstellung speichern.
+- Fehlgeschlagene Bilder lassen sich erneut anfordern. Wartende Aufträge erhalten eine eigene Frist.
+- Bereitet Rezeptfotos vor dem Upload auf und lädt den Mealie-Zutatenkatalog im Hintergrund.
+
 ## 0.3.8
 
 - Home Assistant meldet veraltete oder ausgefallene CodexInHA-Worker unter Reparaturen. Nach Bestätigung startet Rezeptimport CodexInHA bei Bedarf und prüft die Antwort des aktuellen Workers.

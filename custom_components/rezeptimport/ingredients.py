@@ -43,7 +43,10 @@ def link_ingredients(draft, food_catalog=None):
         original = item["name"].strip()
         variant = key(original)
         preferred = VARIANTS.get(variant)
-        matches = names.get(preferred) if preferred else None
+        linked_id = item.get("mealie_food_id")
+        # A canonical name written by the previous pass must keep its association.
+        matches = {linked_id} if foods.get(linked_id) == original else None
+        matches = matches or (names.get(preferred) if preferred else None)
         matches = matches or names.get(variant) or alternatives.get(variant, set())
         item["mealie_food_candidates"] = [
             {"id": food_id, "name": foods[food_id]}
