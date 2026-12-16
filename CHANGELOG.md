@@ -1,5 +1,9 @@
 # Änderungen
 
+## 0.4.7
+
+- Offene Entwürfe können nach Bestätigung samt Fotos aus Home Assistant gelöscht werden.
+
 ## 0.4.6
 
 - Eine laufende Bildvorschau blockiert den Mealie-Import nicht. Ein noch unbestätigter Bildausschnitt wird ausdrücklich gemeldet.

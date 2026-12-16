@@ -84,6 +84,7 @@ class RezeptimportPanel extends HTMLElement {
           <label id="draft-picker" hidden>Offene Entwürfe
             <select id="drafts"><option value="">Entwurf öffnen …</option></select>
           </label>
+          <button id="delete-draft" type="button" hidden>Entwurf löschen</button>
         </section>
         <div class="grid" id="result" hidden>
           <section><h2>Entwurf</h2><form id="form"></form><p id="save-status" role="status"></p></section>
@@ -96,6 +97,7 @@ class RezeptimportPanel extends HTMLElement {
       this.renderPages();
     });
     this.root.querySelector("#submit").addEventListener("click", () => this.submit());
+    this.root.querySelector("#delete-draft").addEventListener("click", () => this.deleteDraft());
     this.root.querySelector("#drafts").addEventListener("change", async event => {
       if (!event.target.value || this.busy || this.transitioning) return;
       const target = event.target.value;
@@ -137,6 +139,15 @@ class RezeptimportPanel extends HTMLElement {
     const blocked = this.busy || this.transitioning;
     this.root.querySelector("#submit").disabled = blocked || !this.photos.length;
     this.root.querySelector("#drafts").disabled = !!blocked;
+    this.renderDraftActions();
+  }
+
+  renderDraftActions() {
+    const select = this.root.querySelector("#drafts");
+    const remove = this.root.querySelector("#delete-draft");
+    const selected = select.value && select.value === this.openDraftId;
+    remove.hidden = !selected;
+    remove.disabled = !!(this.busy || this.transitioning);
   }
 
   async request(path, options = {}) {
@@ -166,9 +177,53 @@ class RezeptimportPanel extends HTMLElement {
       for (const draft of drafts) select.append(new Option(draft.titel, draft.id));
       select.value = sessionStorage.getItem("rezeptimport-auftrag") || "";
       this.root.querySelector("#draft-picker").hidden = !drafts.length;
+      this.renderDraftActions();
     } catch (error) {
       console.warn("Rezeptimport konnte offene Entwürfe nicht laden:", error.message);
     }
+  }
+
+  recoveryKey(id) {
+    return "rezeptimport-ungespeichert:" + (this._hass?.user?.id || "") + ":" + id;
+  }
+
+  async deleteDraft() {
+    const select = this.root.querySelector("#drafts");
+    const id = select.value;
+    if (!id || id !== this.openDraftId || this.busy || this.transitioning) return;
+    const title = select.selectedOptions[0].textContent;
+    if (!window.confirm(`Entwurf „${title}“ samt Fotos aus Home Assistant löschen?`)) return;
+    this.busy = true;
+    this.root.querySelector("#result").inert = true;
+    clearTimeout(this.autosaveTimer);
+    this.renderPages();
+    this.status("Entwurf wird gelöscht …");
+    try {
+      await this.request("/" + id, {method: "DELETE"});
+    } catch (error) {
+      this.busy = false;
+      this.unlockDraft();
+      this.status("Entwurf konnte nicht gelöscht werden. " + error.message);
+      if (this.dirty) this.autosaveTimer = setTimeout(() => this.flushDraft?.(), 900);
+      return;
+    }
+    this.openDraftId = undefined;
+    this.dirty = false;
+    this.flushDraft = undefined;
+    this.urls.forEach(URL.revokeObjectURL);
+    this.urls = [];
+    this.root.querySelector("#result").hidden = true;
+    this.root.querySelector("#form").replaceChildren();
+    this.root.querySelector("#original").replaceChildren();
+    if (sessionStorage.getItem("rezeptimport-auftrag") === id) sessionStorage.removeItem("rezeptimport-auftrag");
+    sessionStorage.removeItem(this.recoveryKey(id));
+    select.querySelector(`option[value="${CSS.escape(id)}"]`)?.remove();
+    select.value = "";
+    this.root.querySelector("#draft-picker").hidden = select.options.length <= 1;
+    this.busy = false;
+    this.unlockDraft();
+    this.status("Entwurf gelöscht.");
+    this.refreshDrafts();
   }
 
   async submit() {
@@ -332,7 +387,7 @@ class RezeptimportPanel extends HTMLElement {
     clearTimeout(this.autosaveTimer);
     this.dirty = false;
     const {bilder} = result;
-    const recoveryKey = "rezeptimport-ungespeichert:" + (this._hass?.user?.id || "") + ":" + id;
+    const recoveryKey = this.recoveryKey(id);
     let recovery;
     const remember = value => {
       try {
@@ -362,8 +417,10 @@ class RezeptimportPanel extends HTMLElement {
     const draft = {...result.entwurf, ...recovery?.changes};
     const catalogRequest = this.request(`/${id}/katalog`).then(response => response.json()).catch(() => null);
     const section = this.root.querySelector("#result");
+    this.openDraftId = id;
     section.hidden = false;
     section.inert = false;
+    this.renderDraftActions();
     const form = this.root.querySelector("#form");
     let editCount = 0;
     const markDirty = () => {
@@ -627,6 +684,7 @@ class RezeptimportPanel extends HTMLElement {
           feedback.textContent = result.nur_titelbild
             ? "Titelbild in Mealie ergänzt. Änderungen am Rezept kannst du direkt in Mealie speichern."
             : "In Mealie bestätigt: " + result.titel;
+          this.openDraftId = undefined;
           sessionStorage.removeItem("rezeptimport-auftrag");
           this.refreshDrafts();
           if (result.offene_utensilien?.length) {

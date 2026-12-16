@@ -304,6 +304,39 @@ async function run() {
     assert.deepEqual(await page.evaluate(() => window.imports), [
       "/kartoffelpueree/mealie?version=publish-revision", "/kartoffelpueree/mealie?version=publish-revision",
     ]);
+    await page.evaluate(async () => {
+      const panel = document.querySelector("rezeptimport-panel");
+      window.deletions = [];
+      panel.request = async (path, options) => {
+        if (options?.method === "DELETE") {
+          window.deletions.push(path);
+          if (window.deletions.length === 1) throw new Error("Auftrag läuft noch.");
+        }
+        return {json: async () => null};
+      };
+      await panel.showDraft("loeschen", window.savedDraft);
+      const picker = panel.root.querySelector("#drafts");
+      picker.append(new Option("Entwurf zum Löschen", "loeschen"));
+      picker.value = "loeschen";
+      picker.parentElement.hidden = false;
+      panel.renderDraftActions();
+      sessionStorage.setItem("rezeptimport-auftrag", "loeschen");
+      sessionStorage.setItem(panel.recoveryKey("loeschen"), "{}");
+    });
+    const remove = page.getByRole("button", {name: "Entwurf löschen"});
+    page.once("dialog", dialog => dialog.dismiss());
+    await remove.click();
+    assert.deepEqual(await page.evaluate(() => window.deletions), []);
+    page.once("dialog", dialog => dialog.accept());
+    await remove.click();
+    await page.getByText("Entwurf konnte nicht gelöscht werden. Auftrag läuft noch.").waitFor();
+    assert.equal(await title.isEditable(), true);
+    page.once("dialog", dialog => dialog.accept());
+    await remove.click();
+    await page.getByText("Entwurf gelöscht.", {exact: true}).waitFor();
+    assert.equal(await title.count(), 0);
+    assert.equal(await page.evaluate(() => sessionStorage.getItem("rezeptimport-ungespeichert::loeschen")), null);
+    assert.deepEqual(await page.evaluate(() => window.deletions), ["/loeschen", "/loeschen"]);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

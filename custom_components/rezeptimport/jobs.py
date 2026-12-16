@@ -166,6 +166,32 @@ def open_drafts(owner):
     return sorted(results, key=lambda row: row["created"], reverse=True)
 
 
+def delete_draft(job_id, owner):
+    """Remove an open draft and its images while the worker is idle for this job."""
+    import fcntl
+
+    if not JOB.fullmatch(job_id) or QUEUE.is_symlink() or (QUEUE / job_id).is_symlink():
+        raise web.HTTPNotFound()
+    job, _ = read_job(job_id, owner)
+    try:
+        fd = os.open(job, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError as err:
+        raise web.HTTPNotFound() from err
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as err:
+            raise web.HTTPConflict(text="Für diesen Entwurf läuft noch ein Auftrag. Bitte warte, bis er abgeschlossen ist.") from err
+        read_job(job_id, owner)
+        if (job / "import-bestaetigt").exists() or not (job / "entwurf.json").is_file():
+            raise web.HTTPConflict(text="Dieser Auftrag ist kein offener Entwurf.")
+        shutil.rmtree(job)
+    except OSError as err:
+        raise web.HTTPInternalServerError(text="Der Entwurf konnte nicht vollständig gelöscht werden.") from err
+    finally:
+        os.close(fd)
+
+
 def job_status(job_id, owner, food_catalog=None):
     job, order = read_job(job_id, owner)
     if (path := job / "status.json").exists():

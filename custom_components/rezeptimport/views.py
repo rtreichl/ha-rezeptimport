@@ -13,7 +13,7 @@ from .cover import FULL_FRAME
 from .draft_fields import NUTRIENTS, TOOL_VARIANTS, UNIT_VARIANTS, display_draft
 from .ingredients import key, link_ingredients
 from .jobs import (
-    COVER, JOB, MAX_PAGES, MAX_PHOTO, PHOTO, cover_path, create_job, draft_revision,
+    COVER, JOB, MAX_PAGES, MAX_PHOTO, PHOTO, cover_path, create_job, delete_draft, draft_revision,
     job_status, mark_imported, open_drafts, photo_extension, preview_file,
     read_cover, read_job, retouch_status, save_cover, validate_draft, write_json,
 )
@@ -191,12 +191,21 @@ class RezeptView(HomeAssistantView):
             if photo not in order["bilder"]:
                 raise web.HTTPNotFound()
             return web.FileResponse(job / photo, headers={"Cache-Control": "private, no-store"})
-        state = await hass.async_add_executor_job(
-            job_status, job_id, user.id, hass.data.get(FOOD_CATALOG)
-        )
+        async with hass.data[DOMAIN].for_key(job_id):
+            state = await hass.async_add_executor_job(
+                job_status, job_id, user.id, hass.data.get(FOOD_CATALOG)
+            )
         if state["status"] == "fertig":
             state["nutrients"] = {field: [label, unit] for field, (label, unit, _) in NUTRIENTS.items()}
         return self.json(state)
+
+    async def delete(self, request, job_id=None, photo=None):
+        hass, user = self.context(request)
+        if not job_id or photo is not None or not JOB.fullmatch(job_id):
+            raise web.HTTPNotFound()
+        async with hass.data[DOMAIN].for_key(job_id):
+            await hass.async_add_executor_job(delete_draft, job_id, user.id)
+        return web.Response(status=204)
 
     async def put(self, request, job_id=None, photo=None):
         hass, user = self.context(request)

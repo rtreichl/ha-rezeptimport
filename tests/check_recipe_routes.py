@@ -136,6 +136,7 @@ async def run():
         app.router.add_get(root + "/{job_id}/{photo}", dispatch(view.get))
         app.router.add_post(root + "/{job_id}/{photo}", dispatch(view.post))
         app.router.add_put(root + "/{job_id}", dispatch(view.put))
+        app.router.add_delete(root + "/{job_id}", dispatch(view.delete))
         async with TestClient(TestServer(app)) as client:
             assert [row["id"] for row in await (await client.get(root)).json()] == [job]
             assert await (await client.get(root, headers={"owner": "other"})).json() == []
@@ -211,6 +212,28 @@ async def run():
             [published] = received
             assert published[0]["dauer"]["performTime"] == 45 and published[0]["titel"] == "Feines Kartoffelpüree"
             assert published[1:3] == (job, "Testperson") and published[3].startswith(b"\xff\xd8")
+            if sys.platform != "win32":
+                import fcntl
+
+                disposable = jobs.create_job([("jpg", image.getvalue())], "owner")
+                disposable_folder = jobs.QUEUE / disposable
+                disposable_url = root + "/" + disposable
+                assert (await client.delete(disposable_url)).status == 409
+                jobs.write_json(disposable_folder / "status.json", {"status": "fertig"})
+                jobs.write_json(disposable_folder / "entwurf.json", draft)
+                assert (await client.delete(disposable_url, headers={"owner": "other"})).status == 404
+                fd = os.open(disposable_folder, os.O_RDONLY)
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    assert (await client.delete(disposable_url)).status == 409
+                finally:
+                    os.close(fd)
+                assert (await client.delete(disposable_url)).status == 204
+                assert not disposable_folder.exists()
+                assert (await client.get(disposable_url)).status == 404
+                assert await (await client.get(root)).json() == []
+                assert (await client.delete(base)).status == 409
+                assert folder.exists() and len(received) == 1
     print("Home Assistant route fixture passed: original image, image processing, access control, draft revision and publish.")
 
 if __name__ == "__main__":
