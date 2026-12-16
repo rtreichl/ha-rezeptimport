@@ -39,25 +39,47 @@ class RezeptimportPanel extends HTMLElement {
   build() {
     this.root.innerHTML = `
       <style>
-        :host {display:block; min-height:100vh; background:var(--primary-background-color, Canvas); color:var(--primary-text-color, CanvasText); color-scheme:light dark; font:16px system-ui,sans-serif}
-        header {display:flex; align-items:center; gap:1rem; padding:.75rem 1rem; border-bottom:1px solid var(--divider-color)}
+        :host {
+          color-scheme:light dark;
+          --panel-bg:var(--primary-background-color, light-dark(#f0f3f6, #14191f));
+          --panel-text:var(--primary-text-color, light-dark(#17212b, #eff4f9));
+          --panel-muted:var(--secondary-text-color, light-dark(#465666, #aebdcb));
+          --panel-card:var(--card-background-color, light-dark(#fff, #202832));
+          --panel-divider:var(--divider-color, light-dark(#ccd5de, #435264));
+          --control-bg:light-dark(#f7f9fb, #141b23);
+          --control-border:light-dark(#697c90, #778ba0);
+          --button-bg:light-dark(#e8eef5, #2d3b49);
+          --button-hover:light-dark(#dbe7f3, #3a4b5c);
+          --accent:light-dark(#075985, #8bd1f5);
+          --accent-hover:light-dark(#064768, #b4e3fb);
+          --on-accent:light-dark(#fff, #102634);
+          display:block; min-height:100vh; background:var(--panel-bg); color:var(--panel-text);
+          font:16px/1.45 system-ui,sans-serif;
+        }
+        header {display:flex; align-items:center; gap:1rem; padding:.75rem 1rem; background:var(--panel-card); border-bottom:1px solid var(--panel-divider)}
         h1 {font-size:1.35rem; margin:0}
         main {max-width:62rem; margin:0 auto; padding:1rem}
-        section {background:var(--card-background-color); border:1px solid var(--divider-color); border-radius:12px; padding:1rem; margin-bottom:1rem}
+        section {min-width:0; background:var(--panel-card); border:1px solid var(--panel-divider); border-radius:12px; padding:1rem; margin-bottom:1rem}
         h2 {margin-top:0; font-size:1.15rem}
-        button {font:inherit; border:1px solid var(--divider-color); color:inherit; background:var(--card-background-color); border-radius:8px; padding:.5rem .75rem; cursor:pointer}
-        button.primary {background:var(--primary-color); color:var(--text-primary-color,white)}
-        button:disabled {opacity:.55; cursor:default}
+        button, input[type=file]::file-selector-button {font:inherit; font-weight:600; border:1px solid var(--control-border); color:inherit; background:var(--button-bg); border-radius:8px; min-height:2.5rem; padding:.45rem .75rem; cursor:pointer}
+        button:hover:not(:disabled), input[type=file]::file-selector-button:hover {background:var(--button-hover)}
+        button.primary {background:var(--accent); color:var(--on-accent); border-color:var(--accent)}
+        button.primary:hover:not(:disabled) {background:var(--accent-hover); border-color:var(--accent-hover)}
+        button:disabled {background:var(--control-bg); color:var(--panel-muted); border-color:var(--panel-divider); cursor:default}
+        :is(button,input,textarea,select,summary):focus-visible {outline:2px solid var(--accent); outline-offset:2px}
         .grid {display:grid; grid-template-columns:minmax(0,1.3fr) minmax(0,1fr); gap:1rem}
         #pages {padding-left:1.5rem}
         li {margin:.5rem 0; overflow-wrap:anywhere}
         li button {margin-left:.3rem; padding:.3rem .5rem}
         label {display:block; margin:.6rem 0}
-        label input,label textarea {display:block; box-sizing:border-box; width:100%; margin-top:.25rem; padding:.55rem; background:var(--primary-background-color); color:inherit; border:1px solid var(--divider-color); border-radius:5px; font:inherit}
+        input:not([type=checkbox]),textarea,select {box-sizing:border-box; max-width:100%; min-height:2.5rem; padding:.45rem .6rem; background:var(--control-bg); color:inherit; border:1px solid var(--control-border); border-radius:6px; font:inherit}
+        label input:not([type=checkbox]),label textarea,label select {display:block; width:100%; margin-top:.25rem}
+        input[type=file] {width:100%; padding:.3rem}
+        input[type=file]::file-selector-button {margin-inline-end:.65rem}
         textarea {min-height:4rem; resize:vertical}
-        fieldset {border:1px solid var(--divider-color); border-radius:8px; margin:.6rem 0}
+        fieldset {min-width:0; border:1px solid var(--panel-divider); border-radius:8px; margin:.6rem 0}
         .fields {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 .6rem}
-        .match {font-size:.85rem; color:var(--secondary-text-color); margin:.4rem 0}
+        .match {font-size:.85rem; color:var(--panel-muted); margin:.4rem 0}
         summary {cursor:pointer}
         .actions {display:flex; align-items:center; gap:.5rem; flex-wrap:wrap; margin:.65rem 0}
         .image-editor {position:relative; margin:.5rem 0; touch-action:manipulation}
@@ -67,11 +89,11 @@ class RezeptimportPanel extends HTMLElement {
         .cover-comparison:has(> [hidden]) {grid-template-columns:1fr}
         @media(max-width:850px) {.cover-comparison {grid-template-columns:1fr}}
         .image-editor svg {position:absolute; inset:0; width:100%; height:100%; pointer-events:none}
-        select {font:inherit; max-width:100%; color:inherit; background:var(--primary-background-color)}
-        input[type=checkbox] {display:inline; width:auto; margin:0 .4rem 0 0}
+        input[type=checkbox] {display:inline; width:auto; margin:0 .4rem 0 0; accent-color:var(--accent)}
         img {display:block; width:100%; margin:.5rem 0; border-radius:6px}
         [hidden] {display:none!important}
         @media(max-width:700px){.grid{grid-template-columns:1fr}}
+        @media(max-width:420px){main{padding:.75rem}.fields{grid-template-columns:1fr}}
       </style>
       <header><button id="menu" type="button" aria-label="Seitenleiste umschalten">☰</button><h1>Rezeptimport</h1></header>
       <main>
@@ -564,16 +586,19 @@ class RezeptimportPanel extends HTMLElement {
     }
     const cover = {token: draft.titelbild ?? null, busy: true, pending: false,
       selected: Object.hasOwn(draft, "titelbild"), markDirty};
+    const formActions = document.createElement("div");
+    formActions.className = "actions";
     const save = document.createElement("button");
     save.type = "submit";
-    save.className = "primary";
     save.textContent = "Entwurf speichern";
     const publish = document.createElement("button");
     publish.type = "button";
+    publish.className = "primary";
     publish.textContent = "Neu in Mealie anlegen";
     const feedback = this.root.querySelector("#save-status");
     feedback.textContent = "";
-    form.append(save, " ", publish);
+    formActions.append(save, publish);
+    form.append(formActions);
     form.noValidate = true;
     let storedVersion = result.gespeicherte_version;
     let pendingSave;

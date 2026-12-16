@@ -364,6 +364,33 @@ async function run() {
       document.body.append(panel);
       await panel.showDraft("isolated", window.parent.savedDraft);
     });
+    for (const colorScheme of ["dark", "light"]) {
+      await page.emulateMedia({colorScheme});
+      const styles = await isolated.evaluate(() => {
+        const panel = document.querySelector("rezeptimport-panel");
+        const form = panel.root.querySelector("#form");
+        const values = element => {
+          const css = getComputedStyle(element);
+          return [css.backgroundColor, css.borderTopStyle, css.borderTopColor, css.color];
+        };
+        return {
+          card: values(form.closest("section")),
+          input: values(form.querySelector("input")),
+          button: values(form.querySelector(".actions button[type=submit]")),
+          primary: values(form.querySelector(".actions .primary")),
+          select: values(panel.root.querySelector("select")),
+        };
+      });
+      for (const control of Object.values(styles)) {
+        assert.equal(control[1], "solid");
+        assert.notEqual(control[0], "rgba(0, 0, 0, 0)");
+        assert.notEqual(control[2], "rgba(0, 0, 0, 0)");
+        assert.notEqual(control[0], control[3]);
+      }
+      assert.notEqual(styles.card[0], styles.input[0]);
+      assert.notEqual(styles.button[0], styles.primary[0]);
+      assert.equal(styles.card[0], colorScheme === "dark" ? "rgb(32, 40, 50)" : "rgb(255, 255, 255)");
+    }
     await isolated.getByRole("button", {name: "Neu in Mealie anlegen"}).click();
     await isolated.getByText("In Mealie bestätigt: Kartoffelpüree").waitFor();
   } finally {

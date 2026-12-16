@@ -1,5 +1,10 @@
 # Änderungen
 
+## 0.4.10
+
+- Das eingebettete Panel hat eigene Farben und sichtbare Rahmen für Eingabefelder, Buttons und Rezeptbereiche im hellen und dunklen Modus.
+- Der Mealie-Import ist als Hauptaktion hervorgehoben. Auf schmalen Bildschirmen stehen die Eingabefelder untereinander.
+
 ## 0.4.9
 
 - Das Rezeptimport-Panel läuft in einem eigenen Home-Assistant-Frame, damit globale Klick- und Tastaturhandler anderer Frontend-Erweiterungen das Formular nicht abfangen.
