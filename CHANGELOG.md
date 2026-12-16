@@ -1,5 +1,12 @@
 # Änderungen
 
+## 0.3.10
+
+- Ein ausstehendes Titelbild lässt sich auch nach Entwurfsänderungen nachreichen. Ein gelöschtes Mealie-Rezept kann aus einem noch vorhandenen Entwurf erneut importiert werden.
+- Speichern während der Bildaufbereitung erhält die bisherige Bildauswahl. Vor einem Entwurfswechsel erscheint eine Rückfrage, wenn Änderungen ungespeichert sind. Auch separat ausgewählte Gerichtsfotos werden vor dem Upload verkleinert.
+- Grammangaben behalten ihre Dezimalstellen. Kombinierte Angaben in kJ und kcal werden anhand ihrer Beschriftung gelesen.
+- Der Worker startet nach einem unerwarteten Prozessabbruch erneut und überspringt den zweiten KI-Aufruf, wenn alle Hauptnährwerte bereits als Schätzung oder eindeutig lesbare Quellenangabe vorliegen.
+
 ## 0.3.9
 
 - Korrigiert Energieangaben mit Tausendertrennzeichen und liest die Einheit aus Wert oder Beschriftung.

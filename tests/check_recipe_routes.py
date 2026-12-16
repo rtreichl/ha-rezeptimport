@@ -105,7 +105,9 @@ async def run():
         received = []
         async def mock_mealie(hass):
             return None
-        async def mock_publish(api, draft, job_id, uploader, cover):
+        async def mock_publish(api, draft, job_id, uploader, cover, *, confirmed, load_cover):
+            if confirmed:
+                raise module.ImportErrorMessage("Dieses Rezept wurde bereits importiert.")
             received.append((draft, job_id, uploader, cover))
             return {"name": draft["titel"], "slug": "kartoffelpuree"}, ""
         module.publish = mock_publish
@@ -174,6 +176,8 @@ async def run():
             assert (await client.get(base + "/" + studio["titelbild"])).status == 200
             editable = {**draft, "titelbild": token}
             first = await (await client.put(base, json=editable)).json()
+            without_cover_choice = await (await client.put(base, json={**draft, "titel": "Zwischenstand"})).json()
+            assert without_cover_choice["entwurf"]["titelbild"] == token
             second = await (await client.put(base, json={**editable, "titel": "Feines Kartoffelpüree"})).json()
             assert (await client.post(base + "/mealie", params={"version": first["version"]})).status == 409
             result = await client.post(base + "/mealie", params={"version": second["version"]})

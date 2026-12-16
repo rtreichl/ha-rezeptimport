@@ -4,9 +4,21 @@ set -euo pipefail
 umask 077
 queue=/share/rezeptimport
 schema=/share/rezeptimport-worker/rezept.schema.json
+if [[ ${1:-} != --run-worker ]]; then
+  exec 9>/data/rezeptimport-worker.lock
+  flock -n 9 || exit 0
+  child=
+  trap 'if [[ -n "$child" ]]; then kill "$child" 2>/dev/null || true; fi; exit 0' TERM INT
+  while true; do
+    bash "${BASH_SOURCE[0]}" --run-worker &
+    child=$!
+    if wait "$child"; then exit 0; fi
+    printf '%s\n' 'Rezept-Worker ist ausgefallen. Neustart in 10 Sekunden.' >&2
+    sleep 10
+  done
+fi
+
 mkdir -p "$queue"
-exec 9>/data/rezeptimport-worker.lock
-flock -n 9 || exit 0
 
 heartbeat=${schema%/*}/heartbeat
 worker_hash=$(sha256sum -- "${BASH_SOURCE[0]}")
@@ -34,7 +46,30 @@ estimate_nutrition() {
   if ! jq -e --argjson fields "$fields" '
     (.portionen | type == "number" and . > 0) and
     any(.zutaten[]; (.menge | type == "number" and . > 0)) and
-    (.geschaetzte_naehrwerte as $values | any($fields[]; $values[.] | type != "number"))
+    (
+      . as $draft |
+      def source_field:
+        (.feld | ascii_downcase | gsub("^\\s+|\\s+$"; "")) as $label |
+        (.wert | ascii_downcase) as $value |
+        if ($label | test("^(kalorien|energie|brennwert|energy|calories|kcal|kj)( *\\(?(kcal|kj|kj/kcal|kcal/kj)\\)?)?:?$"))
+        then if ($value | test("^\\s*[0-9]+([.,][0-9]+)*\\s*(kcal|kj)(\\s*/\\s*[0-9]+([.,][0-9]+)*\\s*(kcal|kj))?\\s*$")) then "calories" else empty end
+        elif ($value | test("^\\s*[0-9]+([.,][0-9]+)?\\s*(g|mg)\\s*$")) then
+          if ($label | test("^(eiweiß|eiweiss|protein|proteine|proteincontent)$")) then "proteinContent"
+          elif ($label | test("^(kohlenhydrate|carbs|carbohydrates|carbohydratecontent)$")) then "carbohydrateContent"
+          elif ($label | test("^(fett|gesamtfett|total fat|fat|fatcontent)$")) then "fatContent"
+          else empty end
+        else empty end;
+      [
+        .quellnaehrwerte[]? |
+        select((.bezug | ascii_downcase) as $basis |
+          ($basis | test("^(pro portion|je portion|portion|pro servierportion|per serving|pro rezept|ganzes rezept|gesamtes rezept|gesamt|gesamtmenge)$"))
+          or (($basis | test("^(pro 100 ?g|je 100 g|per 100 g)$")) and
+              ($draft.fertiggewicht_gramm | type == "number" and . > 0))) |
+        source_field
+      ] as $source_fields |
+      any($fields[]; . as $field |
+        ($draft.geschaetzte_naehrwerte[$field] | type != "number") and ($source_fields | index($field) == null))
+    )
   ' "$job/codex.tmp" >/dev/null; then
     return
   fi

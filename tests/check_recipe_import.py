@@ -82,6 +82,10 @@ assert energy("Brennwert", "1674") == {}
 assert energy("Brennwert (kJ)", "1674")["calories"]["wert"] == 100
 assert energy("Brennwert", "1 674 kJ / 400 kcal")["calories"]["wert"] == 100
 assert energy("Brennwert", "< 1.250 kcal") == {}
+assert energy("Energie (kJ/kcal):", "1674/400")["calories"]["wert"] == 100
+assert energy("Energie (kcal/kJ)", "400/1674")["calories"]["wert"] == 100
+grams = source_nutrients({"quellnaehrwerte": [{"feld": "Fett", "wert": "1.125 g", "bezug": "pro Portion"}]})
+assert grams["fatContent"]["wert"] == 1.1
 carrots = catalog([("a", "Karotte", None, ["Möhrchen"]), ("b", "Karotten", None, [])])
 linked = link_ingredients({"zutaten": [{"name": "Möhrchen"}]}, carrots)
 assert link_ingredients(linked, carrots)["zutaten"][0]["mealie_food_id"] == "a"
@@ -201,7 +205,13 @@ async def run():
             assert "Bild-Upload" in str(err)
         else:
             raise AssertionError("Temporary image failure reported as success")
-        result, unlinked = await publish(api, draft, job_id, "Testperson", cover)
+        async def original_cover(token):
+            assert token == draft["titelbild"]
+            return cover
+
+        edited = {**draft, "beschreibung": "Nachträglich geändert", "titelbild": None}
+        result, unlinked = await publish(api, edited, job_id, "Testperson", None, load_cover=original_cover)
+        assert result["nur_titelbild"] and result["description"] == draft["beschreibung"]
         assert unlinked == "Ungelochter Garbehälter"
         assert result["image"] == "mock-1" and result["id"] == str(uuid.UUID(job_id))
         assert result["performTime"] == "45" and result["performTimeSeconds"] == 2700
@@ -228,6 +238,9 @@ async def run():
             assert "bereits ein Rezept" in str(err)
         else:
             raise AssertionError("Duplicate guard failed")
+        stored.clear()
+        recreated, _ = await publish(api, draft, job_id, "Testperson", cover, confirmed=True)
+        assert recreated["image"] and creates == 2
         print("HTTP integration fixture passed: structured import, image retry and duplicate protection.")
 
 asyncio.run(run())

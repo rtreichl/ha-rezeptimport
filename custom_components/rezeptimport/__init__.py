@@ -368,16 +368,26 @@ class RezeptView(HomeAssistantView):
                     raise web.HTTPConflict(text="Der Entwurf wurde inzwischen geändert. Bitte erneut prüfen und speichern.")
                 try:
                     job, _ = await hass.async_add_executor_job(read_job, job_id, user.id)
-                    if await hass.async_add_executor_job((job / "import-bestaetigt").is_file):
-                        raise ImportErrorMessage("Dieses Rezept wurde bereits importiert. Änderungen kannst du direkt in Mealie speichern.")
                     draft = state["entwurf"]
                     cover = await hass.async_add_executor_job(read_cover, job, draft.get("titelbild"))
                     api = await self.mealie(hass)
-                    result, pending = await publish(api, draft, job_id, user.name or user.id, cover)
+                    confirmed = await hass.async_add_executor_job((job / "import-bestaetigt").is_file)
+
+                    async def load_original_cover(token):
+                        try:
+                            return await hass.async_add_executor_job(read_cover, job, token)
+                        except web.HTTPNotFound:
+                            return None
+
+                    result, pending = await publish(
+                        api, draft, job_id, user.name or user.id, cover,
+                        confirmed=confirmed, load_cover=load_original_cover,
+                    )
                     await hass.async_add_executor_job(mark_imported, job)
                 except ImportErrorMessage as err:
                     raise web.HTTPConflict(text=str(err)) from err
-            return self.json({"titel": result["name"], "slug": result["slug"], "offene_utensilien": pending})
+            return self.json({"titel": result["name"], "slug": result["slug"], "offene_utensilien": pending,
+                              "nur_titelbild": result.get("nur_titelbild", False)})
         if job_id is not None or not request.content_type.startswith("multipart/"):
             raise web.HTTPBadRequest(text="Fotos als Upload senden.")
         files = []

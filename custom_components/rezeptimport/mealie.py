@@ -238,7 +238,7 @@ def verify_recipe(expected, saved):
         raise ImportErrorMessage("Mealie konnte die Zutaten und Einheiten nicht vollständig bestätigen.")
 
 
-async def publish(api, draft, job_id, uploader, cover):
+async def publish(api, draft, job_id, uploader, cover, *, confirmed=False, load_cover=None):
     """Create one recipe and resume a failed image upload on the same recipe."""
     path = f"/recipes/{UUID(job_id)}"
     revision = sha256(json.dumps(draft, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
@@ -297,16 +297,19 @@ async def publish(api, draft, job_id, uploader, cover):
         extras = existing.get("extras") or {}
         if extras.get("rezeptimport_job") != job_id:
             raise ImportErrorMessage("Mealie konnte das gespeicherte Rezept nicht eindeutig bestätigen.")
-        if confirmation is None and extras.get("rezeptimport_revision") != revision:
-            if extras.get("rezeptimport_revision") or existing.get("image") or not extras.get("rezeptimport_titelbild"):
-                raise ImportErrorMessage("Dieses Rezept wurde bereits importiert. Änderungen kannst du direkt in Mealie speichern.")
+        changed = confirmation is None and extras.get("rezeptimport_revision") != revision
+        pending_cover = extras.get("rezeptimport_titelbild") if not existing.get("image") else None
+        if not pending_cover and (changed or (confirmed and confirmation is None)):
+            raise ImportErrorMessage("Dieses Rezept wurde bereits importiert. Änderungen kannst du direkt in Mealie speichern.")
         if confirmation is None and extras.get("rezeptimport_pruefung"):
             confirmation = json.loads(extras["rezeptimport_pruefung"])
         if confirmation:
             verify_recipe(confirmation, existing)
 
-        if extras.get("rezeptimport_titelbild") and not existing.get("image"):
-            if not cover or extras["rezeptimport_titelbild"] != draft["titelbild"]:
+        if pending_cover:
+            if pending_cover != draft.get("titelbild"):
+                cover = await load_cover(pending_cover) if load_cover else None
+            if not cover:
                 raise ImportErrorMessage("Das Rezept ist in Mealie gespeichert. Für den erneuten Upload fehlt das ursprünglich gewählte Bild.")
             image_data = FormData()
             image_data.add_field("image", cover, filename="titelbild.jpg", content_type="image/jpeg")
@@ -321,6 +324,6 @@ async def publish(api, draft, job_id, uploader, cover):
                 raise ImportErrorMessage("Das Rezept ist in Mealie gespeichert. Der Bild-Upload kann erneut versucht werden.") from err
 
         tool_notes = [row["text"] for row in existing.get("notes", []) if row["title"] == "Weitere Utensilien"]
-        return existing, ", ".join(tool_notes)
+        return {**existing, "nur_titelbild": bool(pending_cover and changed)}, ", ".join(tool_notes)
     except (ValueError, KeyError, TypeError) as err:
         raise ImportErrorMessage("Mealie konnte den Import nicht bestätigen. Prüfe den Entwurf und versuche es erneut.") from err

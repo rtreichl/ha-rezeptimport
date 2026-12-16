@@ -114,6 +114,11 @@ def source_nutrients(draft):
     finished_weight = draft.get("fertiggewicht_gramm")
     for row in draft.get("quellnaehrwerte", []):
         label = key(row["feld"])
+        paired_energy = re.search(r"\s*\(?\s*(kj|kcal)\s*/\s*(kj|kcal)\s*\)?\s*:?$", label)
+        if paired_energy and paired_energy[1] != paired_energy[2]:
+            label = label[:paired_energy.start()].strip()
+        else:
+            paired_energy = None
         label_unit = re.search(r"\b(kcal|kj|mg|g)\)?$", label)
         if label_unit and label not in {"kcal", "kj"}:
             label = label[:label_unit.start()].rstrip(" (")
@@ -130,6 +135,11 @@ def source_nutrients(draft):
             if basis in {"", "unbekannt"}:
                 basis = key(suffix[1])
             value_text = value_text[:suffix.start()]
+        if target == "kcal" and paired_energy:
+            pair = re.fullmatch(rf"({number})\s*/\s*({number})", value_text)
+            if pair:
+                kcal_index = 1 if paired_energy[1] == "kcal" else 2
+                value_text = f"{pair[kcal_index]} kcal"
         measure = None
         if target == "kcal":
             # Prefer explicitly printed kcal when both energy units are given.
@@ -138,16 +148,17 @@ def source_nutrients(draft):
         measure = measure or re.fullmatch(rf"({number})\s*(kcal|kj|mg|g)?", value_text, re.IGNORECASE)
         if not measure:
             continue
-        raw_number = re.sub(r"[ \u00a0\u202f]", "", measure[1])
-        if re.fullmatch(r"[1-9]\d{0,2}(?:\.\d{3})+(?:,\d+)?", raw_number):
-            raw_number = raw_number.replace(".", "")
-        value = Decimal(raw_number.replace(",", "."))
         given = (measure[2] or (label_unit[1] if label_unit else "")).lower()
+        if not given and target == "kcal" and label == "kalorien":
+            given = target
+        raw_number = re.sub(r"[ \u00a0\u202f]", "", measure[1])
+        if given in {"kcal", "kj", "mg"} and re.fullmatch(r"[1-9]\d{0,2}(?:\.\d{3})+(?:,\d+)?", raw_number):
+            raw_number = raw_number.replace(".", "")
+        if raw_number.count(".") + raw_number.count(",") > 1:
+            continue
+        value = Decimal(raw_number.replace(",", "."))
         if not given:
-            if target == "kcal" and label == "kalorien":
-                given = target
-            else:
-                continue
+            continue
         scale = {("kcal", "kcal"): 1, ("kj", "kcal"): Decimal(1) / Decimal("4.184"),
                  ("mg", "g"): Decimal("0.001"), ("g", "mg"): 1000}
         if given != target and (given, target) not in scale:

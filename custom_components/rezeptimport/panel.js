@@ -4,6 +4,7 @@ class RezeptimportPanel extends HTMLElement {
     this.root = this.attachShadow({mode: "open"});
     this.photos = [];
     this.urls = [];
+    this.dirty = false;
     this.build();
   }
 
@@ -85,6 +86,10 @@ class RezeptimportPanel extends HTMLElement {
     this.root.querySelector("#submit").addEventListener("click", () => this.submit());
     this.root.querySelector("#drafts").addEventListener("change", event => {
       if (!event.target.value || this.busy) return;
+      if (!this.confirmDraftSwitch()) {
+        event.target.value = sessionStorage.getItem("rezeptimport-auftrag") || "";
+        return;
+      }
       clearTimeout(this.timer);
       sessionStorage.setItem("rezeptimport-auftrag", event.target.value);
       this.poll(event.target.value);
@@ -148,28 +153,14 @@ class RezeptimportPanel extends HTMLElement {
   }
 
   async submit() {
+    if (!this.confirmDraftSwitch()) return;
     this.busy = true;
     this.renderPages();
     try {
       this.status("Fotos werden für den Upload vorbereitet …");
       const body = new FormData();
       for (const photo of this.photos) {
-        const bitmap = await createImageBitmap(photo, {imageOrientation: "from-image"});
-        const canvas = document.createElement("canvas");
-        const scale = Math.min(1, 2500 / Math.max(bitmap.width, bitmap.height));
-        canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-        canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-        try {
-          const context = canvas.getContext("2d", {alpha: false});
-          context.fillStyle = "#fff";
-          context.fillRect(0, 0, canvas.width, canvas.height);
-          context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-        } finally {
-          bitmap.close();
-        }
-        const prepared = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", 0.92));
-        if (!prepared) throw new Error("Ein Rezeptfoto konnte nicht vorbereitet werden.");
-        body.append("foto", prepared, "rezeptfoto.jpg");
+        body.append("foto", await this.preparePhoto(photo), "rezeptfoto.jpg");
       }
       this.status("Fotos werden hochgeladen …");
       const {id} = await (await this.request("", {method: "POST", body})).json();
@@ -182,6 +173,33 @@ class RezeptimportPanel extends HTMLElement {
       this.renderPages();
       this.status(error.message);
     }
+  }
+
+  confirmDraftSwitch() {
+    return !this.dirty || window.confirm("Ungespeicherte Änderungen an diesem Entwurf verwerfen?");
+  }
+
+  coverSelection(cover) {
+    return cover.selected && !cover.pending ? {titelbild: cover.token} : {};
+  }
+
+  async preparePhoto(photo) {
+    const bitmap = await createImageBitmap(photo, {imageOrientation: "from-image"});
+    const canvas = document.createElement("canvas");
+    const scale = Math.min(1, 2500 / Math.max(bitmap.width, bitmap.height));
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    try {
+      const context = canvas.getContext("2d", {alpha: false});
+      context.fillStyle = "#fff";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    } finally {
+      bitmap.close();
+    }
+    const prepared = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", 0.92));
+    if (!prepared) throw new Error("Ein Rezeptfoto konnte nicht vorbereitet werden.");
+    return prepared;
   }
 
   async poll(id) {
@@ -223,10 +241,14 @@ class RezeptimportPanel extends HTMLElement {
   }
 
   async showDraft(id, result) {
+    this.dirty = false;
     const {entwurf: draft, bilder} = result;
     const catalogRequest = this.request(`/${id}/katalog`).then(response => response.json()).catch(() => null);
     this.root.querySelector("#result").hidden = false;
     const form = this.root.querySelector("#form");
+    const markDirty = () => { this.dirty = true; };
+    form.oninput = markDirty;
+    form.onchange = markDirty;
     form.replaceChildren();
     const title = this.field(form, "Titel", draft.titel);
     title.required = true;
@@ -292,6 +314,7 @@ class RezeptimportPanel extends HTMLElement {
       removeIngredient.textContent = "Zutat entfernen";
       removeIngredient.addEventListener("click", () => {
         rows.splice(rows.indexOf(fieldsRow), 1);
+        markDirty();
         row.remove();
         form.dispatchEvent(new Event("rezeptimport-ingredients-changed"));
       });
@@ -308,6 +331,7 @@ class RezeptimportPanel extends HTMLElement {
     draft.zutaten.forEach(addRow);
     addIngredient.addEventListener("click", () => {
       addRow({}).name.focus();
+      markDirty();
       form.dispatchEvent(new Event("rezeptimport-ingredients-changed"));
     });
     const steps = this.field(form, "Schritte (ein Schritt pro Zeile)", draft.schritte.join("\n"), true);
@@ -343,7 +367,8 @@ class RezeptimportPanel extends HTMLElement {
       });
       form.append(list);
     }
-    const cover = {token: draft.titelbild ?? null, busy: true, pending: false};
+    const cover = {token: draft.titelbild ?? null, busy: true, pending: false,
+      selected: Object.hasOwn(draft, "titelbild"), markDirty};
     const save = document.createElement("button");
     save.type = "submit";
     save.className = "primary";
@@ -363,7 +388,9 @@ class RezeptimportPanel extends HTMLElement {
       }
       save.disabled = true;
       publish.disabled = true;
-      ingredientList.inert = true;
+      this.busy = true;
+      this.renderPages();
+      form.inert = true;
       addIngredient.disabled = true;
       feedback.textContent = publishRequested ? "Mealie wird geprüft …" : "Entwurf wird gespeichert …";
       try {
@@ -375,7 +402,7 @@ class RezeptimportPanel extends HTMLElement {
               .map(([field, input]) => [field, input.valueAsNumber])),
             naehrwerte: Object.fromEntries(Object.entries(nutrition).filter(([, row]) => row.input.value)
               .map(([field, row]) => [field, {wert: row.input.valueAsNumber, herkunft: row.source}])),
-            titelbild: cover.token,
+            ...this.coverSelection(cover),
             urspruengliche_url: source.value || null, zutaten: rows.map(row => ({
               name: row.name.value, menge: row.menge.value ? row.menge.valueAsNumber : null,
               mealie_food_choice: row.foodChoice.value || null,
@@ -385,6 +412,7 @@ class RezeptimportPanel extends HTMLElement {
             }))}),
         });
         const saved = await response.json();
+        this.dirty = false;
         saved.entwurf.zutaten.forEach((item, index) => {
           rows[index].name.value = item.name;
           rows[index].item = item;
@@ -393,7 +421,9 @@ class RezeptimportPanel extends HTMLElement {
         });
         if (publishRequested) {
           const result = await (await this.request(`/${id}/mealie?version=${saved.version}`, {method: "POST"})).json();
-          feedback.textContent = "In Mealie bestätigt: " + result.titel;
+          feedback.textContent = result.nur_titelbild
+            ? "Titelbild in Mealie ergänzt. Änderungen am Rezept kannst du direkt in Mealie speichern."
+            : "In Mealie bestätigt: " + result.titel;
           sessionStorage.removeItem("rezeptimport-auftrag");
           this.refreshDrafts();
           if (result.offene_utensilien?.length) {
@@ -406,7 +436,9 @@ class RezeptimportPanel extends HTMLElement {
       } catch (error) {
         feedback.textContent = error.message;
       } finally {
-        ingredientList.inert = false;
+        this.busy = false;
+        this.renderPages();
+        form.inert = false;
         addIngredient.disabled = false;
         save.disabled = false;
         publish.disabled = false;
@@ -681,6 +713,8 @@ class RezeptimportPanel extends HTMLElement {
         preview.hidden = false;
         base.hidden = false;
         cover.token = result.titelbild;
+        cover.selected = true;
+        cover.markDirty();
         baseToken = cover.token;
         comparison.hidden = true;
         cover.pending = false;
@@ -729,11 +763,15 @@ class RezeptimportPanel extends HTMLElement {
     };
     choose.onclick = () => {
       cover.token = editedToken;
+      cover.selected = true;
+      cover.markDirty();
       feedback.textContent = "Studiofassung als Titelbild ausgewählt.";
       showButtons();
     };
     originalChoice.onclick = () => {
       cover.token = baseToken;
+      cover.selected = true;
+      cover.markDirty();
       feedback.textContent = "Bisheriger Ausschnitt ausgewählt.";
       showButtons();
     };
@@ -802,6 +840,8 @@ class RezeptimportPanel extends HTMLElement {
       preview.hidden = true;
       base.hidden = true;
       cover.token = null;
+      cover.selected = true;
+      cover.markDirty();
       baseToken = null;
       comparison.hidden = true;
       cover.pending = false;
@@ -811,11 +851,20 @@ class RezeptimportPanel extends HTMLElement {
     separate.onchange = async () => {
       const [file] = separate.files;
       if (!file) return;
-      const body = new FormData();
-      body.append("foto", file);
-      cover.pending = true;
-      await prepare({method: "POST", body});
-      separate.value = "";
+      cover.busy = true;
+      showButtons();
+      try {
+        const body = new FormData();
+        body.append("foto", await this.preparePhoto(file), "gerichtsfoto.jpg");
+        cover.pending = true;
+        await prepare({method: "POST", body});
+      } catch (error) {
+        feedback.textContent = error.message;
+      } finally {
+        separate.value = "";
+        cover.busy = false;
+        showButtons();
+      }
     };
     cover.busy = true;
     showButtons();

@@ -26,3 +26,14 @@ jq '.portionen = null | .geschaetzte_naehrwerte = {}' "$job/codex.tmp" > "$job/n
 cp "$job/no-portions" "$job/codex.tmp"
 estimate_nutrition "$job"
 cmp "$job/no-portions" "$job/codex.tmp"
+
+cat > "$job/with-sources" <<'JSON'
+{"portionen":4,"zutaten":[{"name":"Reis","menge":400}],"geschaetzte_naehrwerte":{},"quellnaehrwerte":[{"feld":"Brennwert","wert":"1.250 kcal","bezug":"pro Rezept"},{"feld":"Eiweiß","wert":"25 g","bezug":"pro Portion"},{"feld":"Kohlenhydrate","wert":"54 g","bezug":"je Portion"},{"feld":"Fett","wert":"11 g","bezug":"pro Portion"}],"pruefhinweise":[]}
+JSON
+cp "$job/with-sources" "$job/codex.tmp"
+estimate_nutrition "$job"
+cmp "$job/with-sources" "$job/codex.tmp"
+
+jq '.quellnaehrwerte[0].bezug = "pro 100 g"' "$job/with-sources" > "$job/codex.tmp"
+estimate_nutrition "$job"
+jq -e '.geschaetzte_naehrwerte.calories == 420' "$job/codex.tmp"
