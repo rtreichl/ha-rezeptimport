@@ -27,6 +27,7 @@
       }
     },
     "worker": {
+      "worker_outdated": "CodexInHA verwendet eine ältere Worker-Version. Aktiviere „CodexInHA-Worker einrichten“, um die aktuelle Version zu starten.",
       "missing": "CodexInHA fehlt. Installiere die CodexInHA-App.",
       "stopped": "CodexInHA ist installiert und gestoppt.",
       "worker_missing": "CodexInHA läuft. Der Rezept-Worker antwortet noch nicht.",

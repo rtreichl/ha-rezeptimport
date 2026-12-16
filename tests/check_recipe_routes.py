@@ -146,10 +146,17 @@ async def run():
             assert (await (await client.get(edit_path)).json())["titelbild"] == edited["titelbild"]
             assert (await client.get(base + "/" + edited["titelbild"])).status == 200
             studio_path = base + "/studio-" + token
+            module.heartbeat_mtime = lambda heartbeat: time.time()
+            module.worker_current = lambda: False
+            rejected = await (await client.post(studio_path)).json()
+            assert rejected["status"] == "fehler" and "alten Version" in rejected["meldung"]
+            module.worker_current = lambda: True
             queued = await client.post(studio_path)
             assert queued.status == 202 and (await queued.json())["status"] == "wartet"
             studio_task = folder / ("studio-" + token)
             assert (studio_task / "quelle.jpg").read_bytes() == (task / "quelle.jpg").read_bytes()
+            module.write_json(studio_task / "status.json", {"status": "fehler"})
+            assert (await (await client.post(studio_path)).json())["status"] == "wartet"
             (studio_task / "ergebnis").write_bytes(image.getvalue())
             module.write_json(studio_task / "status.json", {"status": "fertig"})
             studio = await (await client.get(studio_path)).json()

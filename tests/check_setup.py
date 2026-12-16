@@ -1,7 +1,7 @@
 import asyncio
+from hashlib import sha256
 import json
 from pathlib import Path
-import os
 import sys
 import tempfile
 import time
@@ -103,6 +103,9 @@ async def check_codex_setup(root, flow):
         assert all((destination / name).is_file() for name in WORKER_FILES)
         calls.append("start")
         info.state = "started"
+        heartbeat.with_suffix(".sha256").write_text(
+            sha256((destination / "codexinha-worker.sh").read_bytes()).hexdigest(), encoding="ascii",
+        )
         heartbeat.touch()
 
     async def restart(slug):
@@ -125,8 +128,7 @@ async def check_codex_setup(root, flow):
 
     assert (await flow.async_step_reconfigure(settings))["data_updates"]["token"] == "my-test"
     assert calls == ["options", "start"]
-    past = time.time() - 60
-    os.utime(heartbeat, (past, past))
+    heartbeat.with_suffix(".sha256").write_text("old", encoding="ascii")
     assert (await flow.async_step_reconfigure(settings))["data_updates"]["token"] == "my-test"
     assert calls == ["options", "start", "restart", "start"]
 
@@ -208,6 +210,10 @@ async def run():
         app["state"] = "started"
         assert config_flow.worker_status([app], heartbeat) == "worker_missing"
         heartbeat.touch()
+        assert config_flow.worker_status([app], heartbeat) == "worker_outdated"
+        heartbeat.with_suffix(".sha256").write_text(
+            sha256((BUNDLED_WORKER / "codexinha-worker.sh").read_bytes()).hexdigest(), encoding="ascii",
+        )
         assert config_flow.worker_status([app], heartbeat) == "ready"
         (root / "rezeptimport-mealie.local.json").write_text(json.dumps({"url": "http://mealie.example", "token": "legacy"}))
         entry = SimpleNamespace(version=1, data={})

@@ -1,5 +1,10 @@
 # Änderungen
 
+## 0.3.7
+
+- Die Nährwertschätzung startet auch dann, wenn der erste Codex-Lauf alle Hauptnährwerte leer lässt.
+- Studioaufträge zeigen ihren Fortschritt. Rezeptimport erkennt einen veralteten Worker und beim erneuten Einrichten lädt CodexInHA die aktuelle Version. Fehlgeschlagene Studioaufträge lassen sich erneut starten.
+
 ## 0.3.6
 
 - CodexInHA schätzt fehlende Nährwerte in einem separaten Schritt nach, wenn Zutatenmengen und Portionen vorliegen. Nährwerte aus der Vorlage haben Vorrang. Die Vorschau weist auf fehlende Werte hin.

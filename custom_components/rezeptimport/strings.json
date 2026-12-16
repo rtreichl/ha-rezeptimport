@@ -27,6 +27,7 @@
       }
     },
     "worker": {
+      "worker_outdated": "CodexInHA is using an older worker version. Enable worker setup to start the current version.",
       "missing": "CodexInHA is missing. Install the CodexInHA app.",
       "stopped": "CodexInHA is installed and stopped.",
       "worker_missing": "CodexInHA is running and the recipe worker has yet to respond.",

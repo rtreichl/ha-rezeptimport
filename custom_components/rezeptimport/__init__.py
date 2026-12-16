@@ -26,7 +26,7 @@ from .cover import FULL_FRAME, preview_source, restore_photo
 from .draft_fields import NUTRIENTS, TIME_LABELS, TOOL_VARIANTS, UNIT_VARIANTS, display_draft, valid_number
 from .ingredients import catalog as index_foods, link_ingredients
 from .mealie import ImportErrorMessage, Mealie, load_settings, publish
-from .worker_files import install_worker_files
+from .worker_files import WORKER_HEARTBEAT, heartbeat_mtime, install_worker_files, worker_current
 
 DOMAIN = "rezeptimport"
 FOOD_CATALOG = "rezeptimport_food_catalog"
@@ -199,15 +199,24 @@ def retouch_status(job, source, *, start=False, studio=False):
     original = cover_path(job, source)
     task = job / f"{'studio' if studio else 'retusche'}-{source}"
     request = task / "quelle.jpg"
-    if start and not request.exists():
+    status_file = task / "status.json"
+    status = json.loads(status_file.read_text(encoding="utf-8")) if status_file.exists() else {"status": "wartet"}
+    if studio and status["status"] in ("wartet", "liest", "fehler") and (start or request.exists()):
+        if not -2 <= time.time() - heartbeat_mtime(WORKER_HEARTBEAT) < 20:
+            return {"status": "fehler", "meldung": "Der CodexInHA-Worker antwortet nicht. Prüfe, ob CodexInHA läuft."}
+        if not worker_current():
+            return {"status": "fehler", "meldung": "Der CodexInHA-Worker läuft noch mit einer alten Version. Starte die CodexInHA-App neu."}
+    retry = start and status["status"] == "fehler"
+    if start and (retry or not request.exists()):
         task.mkdir(mode=0o700, exist_ok=True)
         temporary = task / f".quelle-{uuid.uuid4().hex}.tmp"
         temporary.write_bytes(original.read_bytes())
         os.replace(temporary, request)
+        if retry:
+            status_file.unlink(missing_ok=True)
+            status = {"status": "wartet"}
     if not request.is_file():
         raise web.HTTPNotFound()
-    status_file = task / "status.json"
-    status = json.loads(status_file.read_text(encoding="utf-8")) if status_file.exists() else {"status": "wartet"}
     if status["status"] in ("wartet", "liest") and time.time() - request.stat().st_mtime > 600:
         return {"status": "fehler", "meldung": "Die Retusche dauert zu lange. Der bisherige Ausschnitt bleibt verfügbar."}
     if status["status"] == "fertig":
@@ -471,7 +480,7 @@ async def async_setup_entry(hass, entry):
     await panel_custom.async_register_panel(
         hass, frontend_url_path=DOMAIN, webcomponent_name="rezeptimport-panel",
         sidebar_title="Rezeptimport", sidebar_icon="mdi:book-open-page-variant",
-        module_url="/api/rezeptimport-panel.js?v=9", require_admin=True,
+        module_url="/api/rezeptimport-panel.js?v=10", require_admin=True,
     )
     lock = hass.data[DOMAIN] = asyncio.Lock()
     last_food_sync = None

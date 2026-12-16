@@ -669,6 +669,8 @@ class RezeptimportPanel extends HTMLElement {
         let result = await (await this.request(path, {method: "POST"})).json();
         const deadline = Date.now() + 610000;
         while (result.status === "wartet" || result.status === "liest") {
+          feedback.textContent = result.status === "wartet" ? "Studioauftrag wartet auf CodexInHA …" :
+            "Codex erstellt die Studiofassung …";
           if (Date.now() >= deadline) throw new Error("Die Studiofassung hat das Zeitlimit erreicht.");
           await new Promise(resolve => setTimeout(resolve, 2500));
           if (!retouch.isConnected) return;

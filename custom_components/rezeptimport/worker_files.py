@@ -1,12 +1,30 @@
 """Install the bundled CodexInHA worker in the shared directory."""
 
 import os
+from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 WORKER_DIR = Path("/share/rezeptimport-worker")
 BUNDLED_WORKER = Path(__file__).with_name("worker")
 WORKER_FILES = ("rezept.schema.json", "codexinha-worker.sh")
+WORKER_HEARTBEAT = WORKER_DIR / "heartbeat"
+
+
+def heartbeat_mtime(heartbeat):
+    try:
+        return heartbeat.stat().st_mtime
+    except FileNotFoundError:
+        return 0
+
+
+def worker_current(heartbeat=WORKER_HEARTBEAT):
+    """Check that the heartbeat belongs to the bundled worker version."""
+    try:
+        running = heartbeat.with_suffix(".sha256").read_text(encoding="ascii").strip()
+        return running == sha256((BUNDLED_WORKER / "codexinha-worker.sh").read_bytes()).hexdigest()
+    except (OSError, UnicodeError):
+        return False
 
 
 def install_worker_files(destination=WORKER_DIR):

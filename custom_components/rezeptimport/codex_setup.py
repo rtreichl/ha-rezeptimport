@@ -7,9 +7,8 @@ import time
 from aiohasupervisor.models import AddonsOptions, AddonState
 from homeassistant.components.hassio import get_supervisor_client
 
-from .worker_files import WORKER_DIR, install_worker_files
+from .worker_files import WORKER_DIR, WORKER_HEARTBEAT, heartbeat_mtime, install_worker_files, worker_current
 
-WORKER_HEARTBEAT = WORKER_DIR / "heartbeat"
 WORKER_SCRIPT = str(WORKER_DIR / "codexinha-worker.sh")
 START_COMMAND = f"nohup bash {WORKER_SCRIPT} >>/data/rezeptimport-worker.log 2>&1 </dev/null &"
 START_COMMAND_PATH = re.compile(r"(?:^|[\s'\"])" + re.escape(WORKER_SCRIPT) + r"(?:$|[\s'\";&])")
@@ -24,13 +23,6 @@ def codex_apps(apps):
     ]
 
 
-def heartbeat_mtime(heartbeat):
-    try:
-        return heartbeat.stat().st_mtime
-    except FileNotFoundError:
-        return 0
-
-
 def worker_status(apps, heartbeat=WORKER_HEARTBEAT):
     matching = codex_apps(apps)
     if not matching:
@@ -41,7 +33,9 @@ def worker_status(apps, heartbeat=WORKER_HEARTBEAT):
         age = time.time() - heartbeat_mtime(heartbeat)
     except OSError:
         return "worker_missing"
-    return "ready" if -2 <= age < 20 else "worker_missing"
+    if not -2 <= age < 20:
+        return "worker_missing"
+    return "ready" if worker_current(heartbeat) else "worker_outdated"
 
 
 async def setup_worker(hass, slug, heartbeat=WORKER_HEARTBEAT):
@@ -61,14 +55,15 @@ async def setup_worker(hass, slug, heartbeat=WORKER_HEARTBEAT):
     previous = await hass.async_add_executor_job(heartbeat_mtime, heartbeat)
     if info.state == AddonState.STARTED:
         age = time.time() - previous
-        if -2 <= age < 20:
+        if -2 <= age < 20 and await hass.async_add_executor_job(worker_current, heartbeat):
             return True
         await addons.restart_addon(slug)
     else:
         await addons.start_addon(slug)
 
     for _ in range(12):
-        if await hass.async_add_executor_job(heartbeat_mtime, heartbeat) > previous:
+        if (await hass.async_add_executor_job(heartbeat_mtime, heartbeat) > previous
+                and await hass.async_add_executor_job(worker_current, heartbeat)):
             return True
         await asyncio.sleep(1)
     return False
