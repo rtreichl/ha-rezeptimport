@@ -5,6 +5,9 @@ class RezeptimportPanel extends HTMLElement {
     this.photos = [];
     this.urls = [];
     this.dirty = false;
+    this.warnBeforeUnload = event => {
+      if (this.dirty) event.preventDefault();
+    };
     this.build();
   }
 
@@ -14,10 +17,12 @@ class RezeptimportPanel extends HTMLElement {
   }
 
   connectedCallback() {
+    window.addEventListener("beforeunload", this.warnBeforeUnload);
     if (this._hass) this.restore();
   }
 
   disconnectedCallback() {
+    window.removeEventListener("beforeunload", this.warnBeforeUnload);
     if (this.dirty && !this.busy) this.flushDraft?.();
     clearTimeout(this.autosaveTimer);
     clearTimeout(this.timer);
@@ -420,7 +425,8 @@ class RezeptimportPanel extends HTMLElement {
       addIngredient.disabled = true;
       feedback.textContent = publishRequested ? "Mealie wird geprüft …" : "Entwurf wird gespeichert …";
       try {
-        const response = await this.request("/" + id, {method: "PUT", headers: {"Content-Type": "application/json"},
+        const response = await this.request("/" + id, {method: "PUT", keepalive: automatic && !this.isConnected,
+          headers: {"Content-Type": "application/json"},
           body: JSON.stringify({titel: title.value.trim(), portionen: portions.value ? portions.valueAsNumber : null,
             gespeicherte_version: storedVersion,
             beschreibung: description.value, zeiten: lines(times), schritte: lines(steps), utensilien: lines(tools),

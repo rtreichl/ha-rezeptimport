@@ -39,6 +39,8 @@ Einheiten und Utensilien werden direkt aus Mealie geladen. Bei mehreren Treffern
 
 ## Ein Rezept importieren
 
+Entwürfe werden beim Bearbeiten automatisch in Home Assistant gespeichert. Wenn Mealie einen API-Token abweist, erscheint in Home Assistant die Aufforderung, den Token für die bestehende Verbindung zu erneuern.
+
 1. Wähle bis zu sechs Fotos, sortiere die Seiten und tippe auf **Auslesen**.
 2. Prüfe Zutaten, Einheiten, Schritte, Zeiten und Nährwerte pro Portion. Die Vorschau unterscheidet Quellenangaben, Schätzwerte und manuell eingegebene Werte.
 3. Wähle das Titelbild. Der Importer kann das Gerichtsfoto aus der Vorlage entzerren oder ein separates Foto verwenden. **Studio-Titelbild erstellen** verwendet den Ausschnitt als Referenz für eine neue KI-Studiofassung. Bildausschnitt, Anrichtung und Hintergrund dürfen sich ändern. Vergleiche beide Fassungen, bevor du das Titelbild auswählst.
