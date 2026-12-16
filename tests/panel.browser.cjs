@@ -178,7 +178,8 @@ async function run() {
     const interrupted = page.getByText("Verbindung unterbrochen, neuer Versuch …");
     await interrupted.waitFor();
     await page.clock.runFor(2500);
-    await interrupted.waitFor();
+    const missing = page.getByText("Fotoauftrag nicht gefunden, erneute Prüfung …");
+    await missing.waitFor();
     await page.clock.runFor(2500);
     await interrupted.waitFor();
     await page.clock.runFor(2500);
@@ -192,10 +193,79 @@ async function run() {
       sessionStorage.setItem("rezeptimport-auftrag", "gone");
       panel.poll("gone");
     });
-    await interrupted.waitFor();
+    await missing.waitFor();
+    assert.equal(await page.locator("#drafts").isEnabled(), true);
     await page.clock.fastForward(181000);
     await page.getByText("Der Fotoauftrag wurde nicht gefunden.").waitFor();
     assert.equal(await page.evaluate(() => sessionStorage.getItem("rezeptimport-auftrag")), null);
+
+    await page.evaluate(() => {
+      const panel = document.querySelector("rezeptimport-panel");
+      window.savedDraft.speicher_id = window.saves.at(-1).speicher_id;
+      sessionStorage.setItem("rezeptimport-auftrag", "test");
+      panel.preparePhoto = async photo => photo;
+      panel.photos = [new File(["test"], "foto.jpg", {type: "image/jpeg"})];
+      panel.renderPages();
+      panel.request = async (_path, options) => {
+        if (options?.method === "POST") {
+          await new Promise((_, reject) => { window.rejectUpload = reject; });
+        }
+        return {json: async () => null};
+      };
+      panel.submit();
+    });
+    await page.getByText("Fotos werden hochgeladen …").waitFor();
+    assert.equal(await page.locator("#result").evaluate(element => element.inert), true);
+    await page.evaluate(() => window.rejectUpload(new TypeError("Upload unterbrochen")));
+    await page.getByText("Upload unterbrochen").waitFor();
+    assert.equal(await page.locator("#result").evaluate(element => element.inert), false);
+
+    await page.evaluate(() => {
+      const panel = document.querySelector("rezeptimport-panel");
+      panel.request = async path => {
+        if (path === "/other") throw new TypeError("Offline");
+        return {json: async () => null};
+      };
+      const picker = panel.root.querySelector("#drafts");
+      picker.append(new Option("Anderer Entwurf", "other"));
+      picker.parentElement.hidden = false;
+    });
+    await page.locator("#drafts").selectOption("other");
+    await interrupted.waitFor();
+    assert.deepEqual(await page.locator("#result").evaluate(element => [element.inert, element.hidden]), [true, true]);
+    await page.evaluate(async () => {
+      const panel = document.querySelector("rezeptimport-panel");
+      clearTimeout(panel.timer);
+      panel.busy = false;
+      await panel.showDraft("test", window.savedDraft);
+      panel.request = async () => { throw new TypeError("Offline"); };
+      sessionStorage.setItem("rezeptimport-auftrag", "test");
+    });
+    await title.fill("Lokal gesicherter Offline-Entwurf");
+    await page.evaluate(() => document.querySelector("rezeptimport-panel").remove());
+    await page.waitForFunction(() => !rezeptimportSaves.has("test"));
+    assert.equal(await page.evaluate(() => JSON.parse(sessionStorage.getItem("rezeptimport-ungespeichert::test")).changes.titel),
+      "Lokal gesicherter Offline-Entwurf");
+    page.once("dialog", dialog => dialog.accept());
+    await page.evaluate(() => {
+      const panel = document.createElement("rezeptimport-panel");
+      panel.coverEditor = async () => {};
+      panel.refreshDrafts = async () => {};
+      panel.request = async (path, options) => {
+        if (options?.method === "PUT") return window.detachedPanel.request(path, options);
+        return {json: async () => path === "/test" ? window.savedDraft : null};
+      };
+      panel.hass = {};
+      document.querySelector("main").append(panel);
+    });
+    await title.waitFor();
+    assert.equal(await title.inputValue(), "Lokal gesicherter Offline-Entwurf");
+    await page.clock.runFor(900);
+    await page.waitForFunction(() => window.saves.length === 11);
+    assert.equal(await page.evaluate(() => window.saves.at(-1).gespeicherte_version), "8");
+    await page.evaluate(() => window.replies.shift()());
+    await page.getByText("Automatisch gespeichert.").waitFor();
+    assert.equal(await page.evaluate(() => sessionStorage.getItem("rezeptimport-ungespeichert::test")), null);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

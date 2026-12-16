@@ -97,14 +97,15 @@ class RezeptimportPanel extends HTMLElement {
     });
     this.root.querySelector("#submit").addEventListener("click", () => this.submit());
     this.root.querySelector("#drafts").addEventListener("change", async event => {
-      if (!event.target.value || this.busy) return;
+      if (!event.target.value || this.busy || this.transitioning) return;
       const target = event.target.value;
-      if (!await this.saveBeforeSwitch()) {
+      if (!await this.beginDraftTransition()) {
         event.target.value = sessionStorage.getItem("rezeptimport-auftrag") || "";
         return;
       }
-      clearTimeout(this.timer);
       sessionStorage.setItem("rezeptimport-auftrag", target);
+      this.root.querySelector("#result").hidden = true;
+      this.transitioning = false;
       this.poll(target);
     });
   }
@@ -133,8 +134,9 @@ class RezeptimportPanel extends HTMLElement {
       });
       list.append(row);
     });
-    this.root.querySelector("#submit").disabled = this.busy || !this.photos.length;
-    this.root.querySelector("#drafts").disabled = !!this.busy;
+    const blocked = this.busy || this.transitioning;
+    this.root.querySelector("#submit").disabled = blocked || !this.photos.length;
+    this.root.querySelector("#drafts").disabled = !!blocked;
   }
 
   async request(path, options = {}) {
@@ -170,7 +172,7 @@ class RezeptimportPanel extends HTMLElement {
   }
 
   async submit() {
-    if (!await this.saveBeforeSwitch()) return;
+    if (this.busy || this.transitioning || !await this.beginDraftTransition()) return;
     this.busy = true;
     this.renderPages();
     try {
@@ -184,21 +186,47 @@ class RezeptimportPanel extends HTMLElement {
       this.photos = [];
       sessionStorage.setItem("rezeptimport-auftrag", id);
       this.root.querySelector("#result").hidden = true;
+      this.transitioning = false;
       this.poll(id);
     } catch (error) {
       this.busy = false;
-      this.renderPages();
+      this.unlockDraft();
       this.status(error.message);
     }
   }
 
   confirmDraftSwitch() {
-    return !this.dirty || window.confirm("Ungespeicherte Änderungen an diesem Entwurf verwerfen?");
+    return !this.dirty || window.confirm("Der Entwurf konnte nicht gespeichert werden. Trotzdem wechseln?");
   }
 
   async saveBeforeSwitch() {
     if (!this.dirty) return true;
     return !!(await this.flushDraft?.()) || this.confirmDraftSwitch();
+  }
+
+  async beginDraftTransition() {
+    this.transitioning = true;
+    this.root.querySelector("#result").inert = true;
+    this.renderPages();
+    if (!await this.saveBeforeSwitch()) {
+      this.unlockDraft();
+      const state = this.pollState;
+      if (state?.missingSince != null) {
+        clearTimeout(this.timer);
+        this.poll(sessionStorage.getItem("rezeptimport-auftrag"), {...state});
+      }
+      return false;
+    }
+    clearTimeout(this.autosaveTimer);
+    clearTimeout(this.timer);
+    this.pollState = undefined;
+    return true;
+  }
+
+  unlockDraft() {
+    this.transitioning = false;
+    this.root.querySelector("#result").inert = false;
+    this.renderPages();
   }
 
   coverSelection(cover) {
@@ -226,15 +254,18 @@ class RezeptimportPanel extends HTMLElement {
 
   async poll(id, state = {missingSince: null}) {
     this.pollState = state;
-    const active = () => this.isConnected && this.pollState === state;
-    const wait = message => {
-      this.busy = true;
+    const active = () => this.isConnected && this.pollState === state && !this.transitioning;
+    const wait = (message, blocked = true) => {
+      this.busy = blocked;
       this.renderPages();
       this.status(message);
       this.timer = setTimeout(() => this.poll(id, state), 2500);
     };
     let result;
     try {
+      if (!active()) return;
+      this.busy = state.missingSince === null;
+      this.renderPages();
       if (rezeptimportSaves.has(id)) {
         this.busy = true;
         this.renderPages();
@@ -249,7 +280,8 @@ class RezeptimportPanel extends HTMLElement {
       state.missingSince = error.status === 404 ? state.missingSince ?? Date.now() : null;
       const missing = state.missingSince !== null && Date.now() - state.missingSince >= rezeptimportMissingJobLimit;
       if (!missing && (!error.status || error.status === 404 || error.status >= 500)) {
-        wait("Verbindung unterbrochen, neuer Versuch …");
+        if (error.status === 404) wait("Fotoauftrag nicht gefunden, erneute Prüfung …", false);
+        else wait("Verbindung unterbrochen, neuer Versuch …");
         return;
       }
       this.busy = false;
@@ -299,14 +331,45 @@ class RezeptimportPanel extends HTMLElement {
   async showDraft(id, result) {
     clearTimeout(this.autosaveTimer);
     this.dirty = false;
-    const {entwurf: draft, bilder} = result;
+    const {bilder} = result;
+    const recoveryKey = "rezeptimport-ungespeichert:" + (this._hass?.user?.id || "") + ":" + id;
+    let recovery;
+    const remember = value => {
+      try {
+        if (value) sessionStorage.setItem(recoveryKey, JSON.stringify(value));
+        else sessionStorage.removeItem(recoveryKey);
+      } catch (error) {
+        console.warn("Rezeptimport konnte die lokale Entwurfssicherung nicht aktualisieren:", error.message);
+      }
+    };
+    try {
+      recovery = JSON.parse(sessionStorage.getItem(recoveryKey));
+    } catch (error) {
+      console.warn("Rezeptimport konnte die lokale Entwurfssicherung nicht laden:", error.message);
+    }
+    if (recovery?.saveId && recovery.saveId === result.speicher_id && !recovery.newerEdits) {
+      remember(null);
+      recovery = null;
+    }
+    const conflict = recovery && recovery.version !== result.gespeicherte_version &&
+      (!recovery.saveId || recovery.saveId !== result.speicher_id);
+    if (recovery && !window.confirm(conflict
+      ? "Der Entwurf auf dem Server hat sich geändert. Lokale Änderungen trotzdem wiederherstellen und den Serverstand beim nächsten Speichern ersetzen?"
+      : "Ungespeicherte Änderungen aus diesem Browser-Tab wiederherstellen?")) {
+      remember(null);
+      recovery = null;
+    }
+    const draft = {...result.entwurf, ...recovery?.changes};
     const catalogRequest = this.request(`/${id}/katalog`).then(response => response.json()).catch(() => null);
-    this.root.querySelector("#result").hidden = false;
+    const section = this.root.querySelector("#result");
+    section.hidden = false;
+    section.inert = false;
     const form = this.root.querySelector("#form");
     let editCount = 0;
     const markDirty = () => {
       editCount++;
       this.dirty = true;
+      rememberEdits();
       clearTimeout(this.autosaveTimer);
       this.autosaveTimer = setTimeout(() => this.flushDraft?.(), 900);
     };
@@ -455,6 +518,32 @@ class RezeptimportPanel extends HTMLElement {
     let storedVersion = result.gespeicherte_version;
     let pendingSave;
     let retryDelay = 1500;
+    const collectChanges = submittedRows => ({
+      titel: title.value.trim(), portionen: portions.value ? portions.valueAsNumber : null,
+      beschreibung: description.value, zeiten: lines(times), schritte: lines(steps), utensilien: lines(tools),
+      utensilien_anlegen: lines(tools).filter(name => approvedTools.has(name)),
+      dauer: Object.fromEntries(Object.entries(durations).filter(([, input]) => input.value)
+        .map(([field, input]) => [field, input.valueAsNumber])),
+      naehrwerte: Object.fromEntries(Object.entries(nutrition).filter(([, row]) => row.input.value)
+        .map(([field, row]) => [field, {wert: row.input.valueAsNumber, herkunft: row.source}])),
+      ...this.coverSelection(cover),
+      urspruengliche_url: source.value || null, zutaten: submittedRows.map(row => ({
+        name: row.name.value, menge: row.menge.value ? row.menge.valueAsNumber : null,
+        mealie_food_choice: row.foodChoice.value || null,
+        mealie_food_create: row.createFood.checked,
+        mealie_unit_choice: row.unitChoice.value || null,
+        mealie_originalname: row.name.value.trim() === row.item.name ? row.item.mealie_originalname : undefined,
+        einheit: row.einheit.value || null, gruppe: row.gruppe.value || null, notiz: row.notiz.value || null,
+      })),
+    });
+    const filledRows = () => rows.filter(row => !row.isNew || row.menge.validity.badInput ||
+      [row.name, row.menge, row.einheit, row.gruppe, row.notiz].some(input => input.value.trim()));
+    const rememberEdits = () => remember({
+      changes: collectChanges(filledRows()),
+      version: storedVersion,
+      saveId: pendingSave?.id,
+      newerEdits: pendingSave?.editCount !== editCount,
+    });
     const sendDraft = async (body, keepalive) => {
       const response = await this.request("/" + id, {method: "PUT", keepalive,
         headers: {"Content-Type": "application/json"}, body});
@@ -462,11 +551,10 @@ class RezeptimportPanel extends HTMLElement {
     };
     const saveDraft = async (publishRequested, automatic = false) => {
       if (this.busy) return false;
-      const blankRows = new Set(automatic ? rows.filter(row => row.isNew &&
-        [row.name, row.menge, row.einheit, row.gruppe, row.notiz].every(input => !input.value.trim()) &&
-        !row.menge.validity.badInput).map(row => row.name) : []);
+      const submittedRows = automatic ? filledRows() : rows.slice();
+      const omittedNames = new Set(rows.filter(row => !submittedRows.includes(row)).map(row => row.name));
       const invalid = Array.from(form.elements).find(input => input.willValidate &&
-        !blankRows.has(input) && (!input.validity.valid || (input.required && !input.value.trim())));
+        !omittedNames.has(input) && (!input.validity.valid || (input.required && !input.value.trim())));
       if (invalid) {
         const label = invalid.labels?.[0]?.textContent.trim();
         feedback.textContent = label ? "Nicht gespeichert. Bitte „" + label + "“ prüfen." :
@@ -475,7 +563,6 @@ class RezeptimportPanel extends HTMLElement {
         return false;
       }
       const savedEditCount = editCount;
-      const submittedRows = rows.filter(row => !blankRows.has(row.name));
       let retry = false;
       clearTimeout(this.autosaveTimer);
       if (publishRequested && (cover.busy || cover.pending)) {
@@ -494,23 +581,7 @@ class RezeptimportPanel extends HTMLElement {
       try {
         let saved;
         const keepalive = automatic && !this.isConnected;
-        const changes = pendingSave?.editCount === savedEditCount && automatic ? undefined : {
-            titel: title.value.trim(), portionen: portions.value ? portions.valueAsNumber : null,
-            beschreibung: description.value, zeiten: lines(times), schritte: lines(steps), utensilien: lines(tools),
-            utensilien_anlegen: lines(tools).filter(name => approvedTools.has(name)),
-            dauer: Object.fromEntries(Object.entries(durations).filter(([, input]) => input.value)
-              .map(([field, input]) => [field, input.valueAsNumber])),
-            naehrwerte: Object.fromEntries(Object.entries(nutrition).filter(([, row]) => row.input.value)
-              .map(([field, row]) => [field, {wert: row.input.valueAsNumber, herkunft: row.source}])),
-            ...this.coverSelection(cover),
-            urspruengliche_url: source.value || null, zutaten: submittedRows.map(row => ({
-              name: row.name.value, menge: row.menge.value ? row.menge.valueAsNumber : null,
-              mealie_food_choice: row.foodChoice.value || null,
-              mealie_food_create: row.createFood.checked,
-              mealie_unit_choice: row.unitChoice.value || null,
-              mealie_originalname: row.name.value.trim() === row.item.name ? row.item.mealie_originalname : undefined,
-              einheit: row.einheit.value || null, gruppe: row.gruppe.value || null, notiz: row.notiz.value || null,
-            }))};
+        const changes = pendingSave?.editCount === savedEditCount && automatic ? undefined : collectChanges(submittedRows);
         if (pendingSave) {
           saved = await sendDraft(pendingSave.body, keepalive);
           storedVersion = saved.gespeicherte_version;
@@ -520,13 +591,16 @@ class RezeptimportPanel extends HTMLElement {
           const saveId = Array.from(crypto.getRandomValues(new Uint8Array(16)),
             byte => byte.toString(16).padStart(2, "0")).join("");
           const body = JSON.stringify({...changes, speicher_id: saveId, gespeicherte_version: storedVersion});
-          pendingSave = {body, editCount: savedEditCount};
+          pendingSave = {id: saveId, body, editCount: savedEditCount};
+          rememberEdits();
           saved = await sendDraft(body, keepalive);
           pendingSave = undefined;
         }
         retryDelay = 1500;
         storedVersion = saved.gespeicherte_version;
         this.dirty = editCount !== savedEditCount;
+        if (this.dirty) rememberEdits();
+        else remember(null);
         if (!this.dirty) {
           saved.entwurf.zutaten.forEach((item, index) => {
             const row = submittedRows[index];
@@ -591,6 +665,7 @@ class RezeptimportPanel extends HTMLElement {
       return save;
     };
     this.flushDraft = () => this.dirty ? trackSave(false, true) : true;
+    if (recovery) markDirty();
     form.onsubmit = event => {
       event.preventDefault();
       return trackSave(event.submitter === publish);

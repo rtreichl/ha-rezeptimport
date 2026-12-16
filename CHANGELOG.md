@@ -1,5 +1,11 @@
 # Änderungen
 
+## 0.4.5
+
+- Während eines Foto-Uploads oder Entwurfswechsels ist der alte Entwurf gesperrt. Schlägt der Upload fehl, lässt er sich wieder bearbeiten.
+- Der Browser-Tab hält unbestätigte Änderungen vor und bietet beim Wiederöffnen des Entwurfs ihre Wiederherstellung an.
+- Während eines HTTP-404 beim Abruf eines Auftrags bleiben Foto-Upload und Entwurfsauswahl verfügbar.
+
 ## 0.4.4
 
 - Die Statusabfrage eines Fotoauftrags läuft nach Verbindungsfehlern und vorübergehenden Serverfehlern weiter. Bei durchgängigen HTTP-404-Antworten endet sie nach drei Minuten.
