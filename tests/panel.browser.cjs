@@ -291,6 +291,10 @@ async function run() {
       await panel.showDraft("kartoffelpueree", {...window.savedDraft, entwurf: {
         ...window.savedDraft.entwurf, titel: "Kartoffelpüree",
       }});
+      panel.root.querySelector("#form").addEventListener("submit", event => {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }, {capture: true});
     });
     const publish = page.getByRole("button", {name: "Neu in Mealie anlegen"});
     await publish.click();

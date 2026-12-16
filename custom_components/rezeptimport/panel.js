@@ -566,7 +566,7 @@ class RezeptimportPanel extends HTMLElement {
     save.className = "primary";
     save.textContent = "Entwurf speichern";
     const publish = document.createElement("button");
-    publish.type = "submit";
+    publish.type = "button";
     publish.textContent = "Neu in Mealie anlegen";
     const feedback = this.root.querySelector("#save-status");
     feedback.textContent = "";
@@ -743,8 +743,9 @@ class RezeptimportPanel extends HTMLElement {
     if (recovery) markDirty();
     form.onsubmit = event => {
       event.preventDefault();
-      return trackSave(event.submitter === publish);
+      return trackSave(false);
     };
+    publish.addEventListener("click", () => trackSave(true));
     const original = this.root.querySelector("#original");
     original.replaceChildren();
     this.urls.forEach(URL.revokeObjectURL);

@@ -1,5 +1,9 @@
 # Änderungen
 
+## 0.4.8
+
+- „Neu in Mealie anlegen“ startet den Import direkt über den Button, auch wenn der Browser das Formular nicht absendet.
+
 ## 0.4.7
 
 - Offene Entwürfe können nach Bestätigung samt Fotos aus Home Assistant gelöscht werden.
