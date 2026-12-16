@@ -36,18 +36,21 @@ heartbeat_pid=$!
 trap 'kill "$heartbeat_pid" 2>/dev/null || true' EXIT
 
 status() {
-  printf '%s\n' "$2" > "$1/status.tmp"
-  mv -f -- "$1/status.tmp" "$1/status.json"
+  printf '%s\n' "$2" > "$1/status.tmp" &&
+    mv -f -- "$1/status.tmp" "$1/status.json"
 }
 
 begin_attempt() {
-  local task=$1 attempts
-  attempts=$(jq -r '.versuche // 0 | numbers' "$task/status.json" 2>/dev/null || true)
-  if [[ ${attempts:-0} -ge 3 ]]; then
-    status "$task" '{"status":"fehler","meldung":"Der Worker wurde während dieses Auftrags mehrfach unterbrochen."}'
+  local task=$1 attempts=0
+  if [[ -f "$task/status.json" ]]; then
+    attempts=$(jq -er '(.versuche // 0) | select(type == "number" and . >= 0 and floor == .)' "$task/status.json") || exit 1
+    [[ -n "$attempts" ]] || exit 1
+  fi
+  if [[ $attempts -ge 3 ]]; then
+    status "$task" '{"status":"fehler","meldung":"Der Worker wurde während dieses Auftrags mehrfach unterbrochen."}' || exit 1
     return 1
   fi
-  status "$task" "{\"status\":\"liest\",\"versuche\":$((${attempts:-0} + 1))}"
+  status "$task" "{\"status\":\"liest\",\"versuche\":$((attempts + 1))}" || exit 1
 }
 
 estimate_nutrition() {

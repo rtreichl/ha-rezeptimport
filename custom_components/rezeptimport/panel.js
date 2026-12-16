@@ -134,7 +134,11 @@ class RezeptimportPanel extends HTMLElement {
 
   async request(path, options = {}) {
     const response = await this._hass.fetchWithAuth("/api/rezeptimport" + path, options);
-    if (!response.ok) throw new Error(await response.text() || response.status);
+    if (!response.ok) {
+      const error = new Error(await response.text() || response.status);
+      error.status = response.status;
+      throw error;
+    }
     return response;
   }
 
@@ -296,7 +300,7 @@ class RezeptimportPanel extends HTMLElement {
     addIngredient.textContent = "Zutat hinzufügen";
     form.append(ingredientList, addIngredient);
     const rows = [];
-    const addRow = item => {
+    const addRow = (item, isNew = false) => {
       const row = document.createElement("fieldset");
       const legend = document.createElement("legend");
       legend.textContent = "Zutat";
@@ -337,7 +341,7 @@ class RezeptimportPanel extends HTMLElement {
       unitStatus.className = "match";
       row.append(unitStatus);
       inputs.einheit.setAttribute("list", unitList.id);
-      const fieldsRow = {...inputs, match, item, unitStatus, foodChoice, unitChoice, createFood, createLabel};
+      const fieldsRow = {...inputs, match, item, unitStatus, foodChoice, unitChoice, createFood, createLabel, isNew};
       const removeIngredient = document.createElement("button");
       removeIngredient.type = "button";
       removeIngredient.textContent = "Zutat entfernen";
@@ -357,9 +361,9 @@ class RezeptimportPanel extends HTMLElement {
       rows.push(fieldsRow);
       return fieldsRow;
     };
-    draft.zutaten.forEach(addRow);
+    draft.zutaten.forEach(item => addRow(item));
     addIngredient.addEventListener("click", () => {
-      addRow({}).name.focus();
+      addRow({}, true).name.focus();
       markDirty();
       form.dispatchEvent(new Event("rezeptimport-ingredients-changed"));
     });
@@ -408,11 +412,31 @@ class RezeptimportPanel extends HTMLElement {
     const feedback = document.createElement("p");
     feedback.setAttribute("role", "status");
     form.append(save, " ", publish, feedback);
+    form.noValidate = true;
     let storedVersion = result.gespeicherte_version;
+    let pendingSave;
+    let retryDelay = 1500;
+    const sendDraft = async (body, keepalive) => {
+      const response = await this.request("/" + id, {method: "PUT", keepalive,
+        headers: {"Content-Type": "application/json"}, body});
+      return response.json();
+    };
     const saveDraft = async (publishRequested, automatic = false) => {
-      if (this.busy || !form.checkValidity()) return false;
+      if (this.busy) return false;
+      const blankRows = new Set(automatic ? rows.filter(row => row.isNew &&
+        [row.name, row.menge, row.einheit, row.gruppe, row.notiz].every(input => !input.value.trim()) &&
+        !row.menge.validity.badInput).map(row => row.name) : []);
+      const invalid = Array.from(form.elements).find(input => input.willValidate &&
+        !blankRows.has(input) && (!input.validity.valid || (input.required && !input.value.trim())));
+      if (invalid) {
+        const label = invalid.labels?.[0]?.textContent.trim();
+        feedback.textContent = label ? "Nicht gespeichert. Bitte „" + label + "“ prüfen." :
+          "Nicht gespeichert. Bitte die Eingaben prüfen.";
+        return false;
+      }
       const savedEditCount = editCount;
-      const submittedRows = rows.slice();
+      const submittedRows = rows.filter(row => !blankRows.has(row.name));
+      let retry = false;
       clearTimeout(this.autosaveTimer);
       if (publishRequested && (cover.busy || cover.pending)) {
         feedback.textContent = "Bereite das gewählte Titelbild auf oder verwerfe die Bildauswahl.";
@@ -428,10 +452,10 @@ class RezeptimportPanel extends HTMLElement {
       }
       feedback.textContent = publishRequested ? "Mealie wird geprüft …" : "Entwurf wird gespeichert …";
       try {
-        const response = await this.request("/" + id, {method: "PUT", keepalive: automatic && !this.isConnected,
-          headers: {"Content-Type": "application/json"},
-          body: JSON.stringify({titel: title.value.trim(), portionen: portions.value ? portions.valueAsNumber : null,
-            gespeicherte_version: storedVersion,
+        let saved;
+        const keepalive = automatic && !this.isConnected;
+        const changes = pendingSave?.editCount === savedEditCount && automatic ? undefined : {
+            titel: title.value.trim(), portionen: portions.value ? portions.valueAsNumber : null,
             beschreibung: description.value, zeiten: lines(times), schritte: lines(steps), utensilien: lines(tools),
             utensilien_anlegen: lines(tools).filter(name => approvedTools.has(name)),
             dauer: Object.fromEntries(Object.entries(durations).filter(([, input]) => input.value)
@@ -446,9 +470,21 @@ class RezeptimportPanel extends HTMLElement {
               mealie_unit_choice: row.unitChoice.value || null,
               mealie_originalname: row.name.value.trim() === row.item.name ? row.item.mealie_originalname : undefined,
               einheit: row.einheit.value || null, gruppe: row.gruppe.value || null, notiz: row.notiz.value || null,
-            }))}),
-        });
-        const saved = await response.json();
+            }))};
+        if (pendingSave) {
+          saved = await sendDraft(pendingSave.body, keepalive);
+          storedVersion = saved.gespeicherte_version;
+          pendingSave = undefined;
+        }
+        if (changes) {
+          const saveId = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+            byte => byte.toString(16).padStart(2, "0")).join("");
+          const body = JSON.stringify({...changes, speicher_id: saveId, gespeicherte_version: storedVersion});
+          pendingSave = {body, editCount: savedEditCount};
+          saved = await sendDraft(body, keepalive);
+          pendingSave = undefined;
+        }
+        retryDelay = 1500;
         storedVersion = saved.gespeicherte_version;
         this.dirty = editCount !== savedEditCount;
         if (!this.dirty) {
@@ -477,7 +513,11 @@ class RezeptimportPanel extends HTMLElement {
         }
         return true;
       } catch (error) {
-        feedback.textContent = error.message;
+        retry = !!pendingSave && (!error.status || error.status >= 500);
+        if (retry) this.dirty = true;
+        if (!retry) pendingSave = undefined;
+        feedback.textContent = retry ? "Speicherung nicht bestätigt. Neuer Versuch folgt automatisch." :
+          "Nicht gespeichert. " + error.message;
         return false;
       } finally {
         this.busy = false;
@@ -488,9 +528,10 @@ class RezeptimportPanel extends HTMLElement {
         }
         save.disabled = false;
         publish.disabled = false;
-        if (this.dirty && editCount !== savedEditCount) {
+        if (this.isConnected && (retry || (this.dirty && editCount !== savedEditCount))) {
           clearTimeout(this.autosaveTimer);
-          this.autosaveTimer = setTimeout(() => this.flushDraft?.(), 900);
+          this.autosaveTimer = setTimeout(() => this.flushDraft?.(), retry ? retryDelay : 900);
+          if (retry) retryDelay = Math.min(retryDelay * 2, 30000);
         }
       }
     };

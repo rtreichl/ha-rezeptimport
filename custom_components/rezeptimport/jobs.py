@@ -179,6 +179,7 @@ def job_status(job_id, owner, food_catalog=None):
     if state["status"] == "fertig":
         draft = json.loads((job / "entwurf.json").read_text(encoding="utf-8"))
         state["gespeicherte_version"] = draft_revision(draft)
+        state["speicher_id"] = draft.pop("speicher_id", None)
         state["entwurf"] = display_draft(link_ingredients(draft, food_catalog))
     state["bilder"] = order["bilder"]
     return state

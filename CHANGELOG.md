@@ -1,5 +1,11 @@
 # Änderungen
 
+## 0.4.2
+
+- Automatisches Speichern überspringt vollständig leere neue Zutatenzeilen und zeigt ungültige Felder an.
+- Nach einem Verbindungsabbruch wiederholt der Importer den Speicherversuch automatisch. Bereits gespeicherte Anfragen werden erkannt, auch wenn ihre Antwort verloren ging.
+- Der Worker startet Codex erst, nachdem der Versuch erfolgreich auf dem Datenträger erfasst wurde.
+
 ## 0.4.1
 
 - Automatisches Speichern erhält den Eingabefokus und die getippten Zutatennamen. Änderungen während des Speicherns werden anschließend gespeichert.

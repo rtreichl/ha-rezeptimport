@@ -181,11 +181,26 @@ async def run():
             assert (await client.get(base + "/" + studio["titelbild"])).status == 200
             editable = {**draft, "titelbild": token}
             first = await (await client.put(base, json=editable)).json()
-            without_cover_choice = await (await client.put(base, json={**draft, "titel": "Zwischenstand"})).json()
+            snapshot = {
+                **draft,
+                "titel": "Zwischenstand",
+                "speicher_id": "a" * 32,
+                "gespeicherte_version": first["gespeicherte_version"],
+            }
+            without_cover_choice = await (await client.put(base, json=snapshot)).json()
             assert without_cover_choice["entwurf"]["titelbild"] == token
-            stale = await client.put(base, json={**editable, "gespeicherte_version": first["gespeicherte_version"]})
+            retry = await client.put(base, json=snapshot)
+            assert retry.status == 200 and await retry.json() == without_cover_choice
+            assert (await (await client.get(base)).json())["speicher_id"] == snapshot["speicher_id"]
+            stale = await client.put(base, json={**snapshot, "speicher_id": "b" * 32})
             assert stale.status == 409
-            second = await (await client.put(base, json={**editable, "titel": "Feines Kartoffelpüree"})).json()
+            second = await (await client.put(base, json={
+                **editable,
+                "titel": "Feines Kartoffelpüree",
+                "speicher_id": "b" * 32,
+                "gespeicherte_version": without_cover_choice["gespeicherte_version"],
+            })).json()
+            assert (await client.put(base, json=snapshot)).status == 409
             assert (await client.post(base + "/mealie", params={"version": first["version"]})).status == 409
             result = await client.post(base + "/mealie", params={"version": second["version"]})
             assert result.status == 200, await result.text()

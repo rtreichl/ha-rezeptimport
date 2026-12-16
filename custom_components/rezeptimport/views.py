@@ -210,6 +210,9 @@ class RezeptView(HomeAssistantView):
             raise web.HTTPBadRequest(text="Bitte einen Titel eingeben.")
         if not JOB.fullmatch(job_id):
             raise web.HTTPNotFound()
+        save_id = draft.get("speicher_id")
+        if save_id is not None and (not isinstance(save_id, str) or not JOB.fullmatch(save_id)):
+            raise web.HTTPBadRequest(text="Ungültige Speicher-ID.")
         if not isinstance(draft.get("zutaten"), list) or not all(
             isinstance(item, dict) and isinstance(item.get("name"), str)
             for item in draft["zutaten"]
@@ -223,6 +226,10 @@ class RezeptView(HomeAssistantView):
             state = await hass.async_add_executor_job(job_status, job_id, user.id, food_catalog)
             if state["status"] != "fertig":
                 raise web.HTTPConflict(text="Der Entwurf ist noch nicht fertig.")
+            if save_id is not None and save_id == state["speicher_id"]:
+                return self.json({"gespeichert": True, "entwurf": state["entwurf"],
+                                  "version": draft_revision(state["entwurf"]),
+                                  "gespeicherte_version": state["gespeicherte_version"]})
             if (expected := draft.get("gespeicherte_version")) is not None and expected != state["gespeicherte_version"]:
                 raise web.HTTPConflict(text="Dieser Entwurf wurde anderswo geändert. Öffne ihn erneut, bevor du speicherst.")
             changes = {name: draft[name] for name in editable if name in draft}
@@ -237,9 +244,10 @@ class RezeptView(HomeAssistantView):
             draft = {**state["entwurf"], **changes}
             await hass.async_add_executor_job(validate_draft, job, draft)
             draft = await hass.async_add_executor_job(link_ingredients, draft, food_catalog)
-            await hass.async_add_executor_job(write_json, job / "entwurf.json", draft)
+            stored = {**draft, "speicher_id": save_id} if save_id is not None else draft
+            await hass.async_add_executor_job(write_json, job / "entwurf.json", stored)
         return self.json({"gespeichert": True, "entwurf": draft, "version": draft_revision(display_draft(draft)),
-                          "gespeicherte_version": draft_revision(draft)})
+                          "gespeicherte_version": draft_revision(stored)})
 
     @staticmethod
     def check_auth(hass, error):

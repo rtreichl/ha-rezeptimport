@@ -14,18 +14,35 @@ async function run() {
       const panel = document.createElement("rezeptimport-panel");
       window.saves = [];
       window.replies = [];
+      let lastSaveId;
+      let version = "0";
+      let lastReply;
+      window.dropReply = false;
       panel.coverEditor = async () => {};
       panel.refreshDrafts = async () => {};
       panel.request = async (_path, options) => {
         if (options?.method !== "PUT") return {json: async () => null};
         const draft = JSON.parse(options.body);
         window.saves.push(draft);
-        const index = window.saves.length;
-        return {json: () => new Promise(resolve => {
-          window.replies.push(() => resolve({
-            gespeicherte_version: String(index),
-            entwurf: {zutaten: draft.zutaten.map(row => ({...row, name: row.name === "Ei" ? "Eier" : row.name}))},
-          }));
+        return {json: () => new Promise((resolve, reject) => {
+          window.replies.push(() => {
+            if (draft.speicher_id !== lastSaveId) {
+              if (draft.gespeicherte_version !== version) {
+                reject(Object.assign(new Error("Conflict"), {status: 409}));
+                return;
+              }
+              lastSaveId = draft.speicher_id;
+              version = String(Number(version) + 1);
+              lastReply = {
+                gespeicherte_version: version,
+                entwurf: {zutaten: draft.zutaten.map(row => ({...row, name: row.name === "Ei" ? "Eier" : row.name}))},
+              };
+            }
+            if (window.dropReply) {
+              window.dropReply = false;
+              reject(new TypeError("Connection lost"));
+            } else resolve(lastReply);
+          });
         })};
       };
       document.querySelector("main").append(panel);
@@ -59,6 +76,30 @@ async function run() {
     await page.evaluate(() => window.replies.shift()());
     await page.getByText("Automatisch gespeichert.").waitFor();
     assert.equal(await names.nth(1).inputValue(), "Pfeffer");
+
+    await page.getByRole("button", {name: "Zutat hinzufügen"}).click();
+    const title = page.getByLabel("Titel", {exact: true});
+    await title.fill("Mit leerer Zutatenzeile");
+    await page.waitForFunction(() => window.saves.length === 4);
+    assert.equal(await page.evaluate(() => window.saves.at(-1).zutaten.length), 2);
+    await page.evaluate(() => {
+      window.dropReply = true;
+      window.replies.shift()();
+    });
+    await page.getByText("Speicherung nicht bestätigt. Neuer Versuch folgt automatisch.").waitFor();
+    await page.waitForFunction(() => window.saves.length === 5);
+    assert.deepEqual(await page.evaluate(() => window.saves.at(-1)), await page.evaluate(() => window.saves.at(-2)));
+    await title.fill("Neuere Eingabe");
+    await page.evaluate(() => window.replies.shift()());
+    await page.waitForFunction(() => window.saves.length === 6);
+    assert.deepEqual(await page.evaluate(() => [window.saves.at(-1).titel, window.saves.at(-1).gespeicherte_version]),
+      ["Neuere Eingabe", "4"]);
+    await page.evaluate(() => window.replies.shift()());
+    await page.getByText("Automatisch gespeichert.").waitFor();
+    assert.equal(await names.count(), 3);
+    await title.fill("");
+    await page.getByText("Nicht gespeichert. Bitte „Titel“ prüfen.").waitFor();
+    assert.equal(await page.evaluate(() => window.saves.length), 6);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();
