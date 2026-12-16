@@ -1,3 +1,6 @@
+const rezeptimportSaves = new Map();
+const rezeptimportMissingJobLimit = 3 * 60 * 1000;
+
 class RezeptimportPanel extends HTMLElement {
   constructor() {
     super();
@@ -23,9 +26,11 @@ class RezeptimportPanel extends HTMLElement {
 
   disconnectedCallback() {
     window.removeEventListener("beforeunload", this.warnBeforeUnload);
+    this.flushAfterDisconnect = this.busy && this.dirty;
     clearTimeout(this.autosaveTimer);
     if (this.dirty && !this.busy) this.flushDraft?.();
     clearTimeout(this.timer);
+    this.pollState = undefined;
     this.urls.forEach(URL.revokeObjectURL);
     this.urls = [];
     this.restored = false;
@@ -219,17 +224,50 @@ class RezeptimportPanel extends HTMLElement {
     return prepared;
   }
 
-  async poll(id) {
+  async poll(id, state = {missingSince: null}) {
+    this.pollState = state;
+    const active = () => this.isConnected && this.pollState === state;
+    const wait = message => {
+      this.busy = true;
+      this.renderPages();
+      this.status(message);
+      this.timer = setTimeout(() => this.poll(id, state), 2500);
+    };
+    let result;
     try {
-      const result = await (await this.request("/" + id)).json();
-      if (!this.isConnected) return;
-      if (result.status === "wartet" || result.status === "liest") {
+      if (rezeptimportSaves.has(id)) {
         this.busy = true;
         this.renderPages();
-        this.status(result.status === "wartet" ? "Wartet auf CodexInHA …" : "Codex liest die Fotos aus …");
-        this.timer = setTimeout(() => this.poll(id), 2500);
+        this.root.querySelector("#result").hidden = true;
+        this.status("Warte auf das Speichern des Entwurfs …");
+        while (active() && rezeptimportSaves.has(id)) await rezeptimportSaves.get(id);
+      }
+      if (!active()) return;
+      result = await (await this.request("/" + id)).json();
+    } catch (error) {
+      if (!active()) return;
+      state.missingSince = error.status === 404 ? state.missingSince ?? Date.now() : null;
+      const missing = state.missingSince !== null && Date.now() - state.missingSince >= rezeptimportMissingJobLimit;
+      if (!missing && (!error.status || error.status === 404 || error.status >= 500)) {
+        wait("Verbindung unterbrochen, neuer Versuch …");
         return;
       }
+      this.busy = false;
+      this.renderPages();
+      if (missing && sessionStorage.getItem("rezeptimport-auftrag") === id) {
+        sessionStorage.removeItem("rezeptimport-auftrag");
+        this.refreshDrafts();
+      }
+      this.status(missing ? "Der Fotoauftrag wurde nicht gefunden." : error.message);
+      return;
+    }
+    if (!active()) return;
+    state.missingSince = null;
+    if (result.status === "wartet" || result.status === "liest") {
+      wait(result.status === "wartet" ? "Wartet auf CodexInHA …" : "Codex liest die Fotos aus …");
+      return;
+    }
+    try {
       this.busy = false;
       this.renderPages();
       if (result.status === "fehler") this.status(result.meldung);
@@ -239,6 +277,7 @@ class RezeptimportPanel extends HTMLElement {
         this.refreshDrafts();
       }
     } catch (error) {
+      if (!active()) return;
       this.busy = false;
       this.renderPages();
       this.status(error.message);
@@ -521,6 +560,8 @@ class RezeptimportPanel extends HTMLElement {
           "Nicht gespeichert. " + error.message;
         return false;
       } finally {
+        const flushAfterDisconnect = this.flushAfterDisconnect;
+        this.flushAfterDisconnect = false;
         this.busy = false;
         this.renderPages();
         if (!automatic) {
@@ -530,19 +571,29 @@ class RezeptimportPanel extends HTMLElement {
         save.disabled = false;
         publish.disabled = false;
         const newerEdits = this.dirty && editCount !== savedEditCount;
-        if (this.isConnected && (retry || newerEdits)) {
+        if (newerEdits && (flushAfterDisconnect || !this.isConnected)) {
+          this.flushDraft?.();
+        } else if (this.isConnected && (retry || newerEdits)) {
           clearTimeout(this.autosaveTimer);
           this.autosaveTimer = setTimeout(() => this.flushDraft?.(), retry ? retryDelay : 900);
           if (retry) retryDelay = Math.min(retryDelay * 2, 30000);
-        } else if (newerEdits) {
-          this.flushDraft?.();
         }
       }
     };
-    this.flushDraft = () => this.dirty ? saveDraft(false, true) : true;
+    const trackSave = (publishRequested, automatic) => {
+      if (this.busy) return false;
+      const save = saveDraft(publishRequested, automatic);
+      rezeptimportSaves.set(id, save);
+      const clearSave = () => {
+        if (rezeptimportSaves.get(id) === save) rezeptimportSaves.delete(id);
+      };
+      save.then(clearSave, clearSave);
+      return save;
+    };
+    this.flushDraft = () => this.dirty ? trackSave(false, true) : true;
     form.onsubmit = event => {
       event.preventDefault();
-      return saveDraft(event.submitter === publish);
+      return trackSave(event.submitter === publish);
     };
     const original = this.root.querySelector("#original");
     original.replaceChildren();

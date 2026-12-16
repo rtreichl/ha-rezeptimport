@@ -41,9 +41,12 @@ async function run() {
               lastSaveId = draft.speicher_id;
               version = String(Number(version) + 1);
               lastReply = {
+                status: "fertig", bilder: [], nutrients: {},
                 gespeicherte_version: version,
-                entwurf: {zutaten: draft.zutaten.map(row => ({...row, name: row.name === "Ei" ? "Eier" : row.name}))},
+                entwurf: {...draft, pruefhinweise: [],
+                  zutaten: draft.zutaten.map(row => ({...row, name: row.name === "Ei" ? "Eier" : row.name}))},
               };
+              window.savedDraft = lastReply;
             }
             if (window.dropReply) {
               window.dropReply = false;
@@ -122,14 +125,75 @@ async function run() {
     await page.evaluate(() => {
       window.detachedPanel = document.querySelector("rezeptimport-panel");
       window.detachedPanel.remove();
+      const reopened = document.createElement("rezeptimport-panel");
+      window.draftReads = 0;
+      reopened.coverEditor = async () => {};
+      reopened.refreshDrafts = async () => {};
+      reopened.request = async (path, options) => {
+        if (options?.method === "PUT") return window.detachedPanel.request(path, options);
+        if (path === "/test") {
+          window.draftReads++;
+          return {json: async () => window.savedDraft};
+        }
+        return {json: async () => null};
+      };
+      sessionStorage.setItem("rezeptimport-auftrag", "test");
+      reopened.hass = {};
+      document.querySelector("main").append(reopened);
+    });
+    await page.getByText("Warte auf das Speichern des Entwurfs …").waitFor();
+    assert.equal(await page.evaluate(() => window.draftReads), 0);
+    await page.evaluate(() => {
       window.replies.shift()();
     });
     await page.waitForFunction(() => window.saves.length === 9);
     assert.deepEqual(await page.evaluate(() => [
       window.saves.at(-1).titel, window.saves.at(-1).gespeicherte_version, window.keepalive.at(-1),
     ]), ["Alles gespeichert", "6", true]);
+    assert.equal(await page.evaluate(() => window.draftReads), 0);
     await page.evaluate(() => window.replies.shift()());
-    await page.waitForFunction(() => !window.detachedPanel.dirty);
+    await page.getByText("Entwurf fertig.").waitFor();
+    assert.equal(await title.inputValue(), "Alles gespeichert");
+    await title.fill("Nach Rückkehr bearbeitet");
+    await page.waitForFunction(() => window.saves.length === 10);
+    assert.equal(await page.evaluate(() => window.saves.at(-1).gespeicherte_version), "7");
+    await page.evaluate(() => window.replies.shift()());
+    await page.getByText("Automatisch gespeichert.").waitFor();
+
+    await page.clock.install();
+    await page.evaluate(() => {
+      const panel = document.querySelector("rezeptimport-panel");
+      const responses = ["network", 404, 503, "liest", "fertig"];
+      panel.request = async path => {
+        if (path !== "/photo") return {json: async () => null};
+        const next = responses.shift();
+        if (next === "network") throw new TypeError("Connection lost");
+        if (typeof next === "number") throw Object.assign(new Error("Unavailable"), {status: next});
+        return {json: async () => ({...window.savedDraft, status: next})};
+      };
+      panel.poll("photo");
+    });
+    const interrupted = page.getByText("Verbindung unterbrochen, neuer Versuch …");
+    await interrupted.waitFor();
+    await page.clock.runFor(2500);
+    await interrupted.waitFor();
+    await page.clock.runFor(2500);
+    await interrupted.waitFor();
+    await page.clock.runFor(2500);
+    await page.getByText("Codex liest die Fotos aus …").waitFor();
+    await page.clock.runFor(2500);
+    await page.getByText("Entwurf fertig.").waitFor();
+
+    await page.evaluate(() => {
+      const panel = document.querySelector("rezeptimport-panel");
+      panel.request = async () => { throw Object.assign(new Error("Not found"), {status: 404}); };
+      sessionStorage.setItem("rezeptimport-auftrag", "gone");
+      panel.poll("gone");
+    });
+    await interrupted.waitFor();
+    await page.clock.fastForward(181000);
+    await page.getByText("Der Fotoauftrag wurde nicht gefunden.").waitFor();
+    assert.equal(await page.evaluate(() => sessionStorage.getItem("rezeptimport-auftrag")), null);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

@@ -1,5 +1,10 @@
 # Änderungen
 
+## 0.4.4
+
+- Die Statusabfrage eines Fotoauftrags läuft nach Verbindungsfehlern und vorübergehenden Serverfehlern weiter. Bei durchgängigen HTTP-404-Antworten endet sie nach drei Minuten.
+- Beim Wiederöffnen wartet das Panel auf laufende Speichervorgänge und nachgereichte Änderungen, bevor es den Entwurf lädt.
+
 ## 0.4.3
 
 - Änderungen während eines laufenden Speichervorgangs werden auch beim Verlassen des Panels nachgespeichert.
