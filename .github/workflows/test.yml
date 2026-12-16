@@ -30,7 +30,7 @@ jobs:
       - run: python tests/check_recipe_import.py
       - run: python tests/check_setup.py
   panel-browser:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
