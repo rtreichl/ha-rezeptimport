@@ -8,7 +8,9 @@ async function run() {
     const page = await browser.newPage();
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
-    await page.setContent("<main></main>");
+    const url = "https://rezeptimport.test/";
+    await page.route(url, route => route.fulfill({contentType: "text/html", body: "<main></main>"}));
+    await page.goto(url);
     await page.addScriptTag({path: resolve("custom_components/rezeptimport/panel.js")});
     await page.evaluate(async () => {
       const panel = document.createElement("rezeptimport-panel");
