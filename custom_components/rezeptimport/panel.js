@@ -1,5 +1,14 @@
-const rezeptimportSaves = new Map();
 const rezeptimportMissingJobLimit = 3 * 60 * 1000;
+const rezeptimportSaveWaitLimit = 35 * 1000;
+// Home Assistant creates a new iframe for every visit. The parent window outlives it.
+const rezeptimportHost = (() => {
+  try {
+    return window.parent.sessionStorage ? window.parent : window;
+  } catch {
+    return globalThis;
+  }
+})();
+const rezeptimportSaves = rezeptimportHost.rezeptimportRunningSaves ??= new Map();
 
 class RezeptimportPanel extends HTMLElement {
   constructor() {
@@ -14,8 +23,20 @@ class RezeptimportPanel extends HTMLElement {
     this.build();
   }
 
+  async timedRequest(path, options, timeout, timeoutMessage, read = response => response.json()) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new Error(timeoutMessage)), timeout);
+    try {
+      return await read(await this.request(path, {...options, signal: controller.signal}));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   set hass(value) {
     this._hass = value;
+    const dark = value?.themes?.darkMode;
+    this.style.colorScheme = typeof dark === "boolean" ? (dark ? "dark" : "light") : "";
     if (!this.restored && this.isConnected) this.restore();
   }
 
@@ -127,10 +148,10 @@ class RezeptimportPanel extends HTMLElement {
       if (!event.target.value || this.busy || this.transitioning) return;
       const target = event.target.value;
       if (!await this.beginDraftTransition()) {
-        event.target.value = sessionStorage.getItem("rezeptimport-auftrag") || "";
+        event.target.value = rezeptimportHost.sessionStorage.getItem("rezeptimport-auftrag") || "";
         return;
       }
-      sessionStorage.setItem("rezeptimport-auftrag", target);
+      rezeptimportHost.sessionStorage.setItem("rezeptimport-auftrag", target);
       this.root.querySelector("#result").hidden = true;
       this.transitioning = false;
       this.poll(target);
@@ -188,7 +209,7 @@ class RezeptimportPanel extends HTMLElement {
   restore() {
     if (this.restored) return;
     this.restored = true;
-    const id = sessionStorage.getItem("rezeptimport-auftrag");
+    const id = rezeptimportHost.sessionStorage.getItem("rezeptimport-auftrag");
     if (id) this.poll(id);
     this.refreshDrafts();
   }
@@ -200,7 +221,7 @@ class RezeptimportPanel extends HTMLElement {
       const select = this.root.querySelector("#drafts");
       select.replaceChildren(new Option("Entwurf öffnen …", ""));
       for (const draft of drafts) select.append(new Option(draft.titel, draft.id));
-      select.value = sessionStorage.getItem("rezeptimport-auftrag") || "";
+      select.value = rezeptimportHost.sessionStorage.getItem("rezeptimport-auftrag") || "";
       this.root.querySelector("#draft-picker").hidden = !drafts.length;
       this.renderDraftActions();
     } catch (error) {
@@ -229,7 +250,6 @@ class RezeptimportPanel extends HTMLElement {
       this.busy = false;
       this.unlockDraft();
       this.status("Entwurf konnte nicht gelöscht werden. " + error.message);
-      if (this.dirty) this.autosaveTimer = setTimeout(() => this.flushDraft?.(), 900);
       return;
     }
     this.openDraftId = undefined;
@@ -240,8 +260,8 @@ class RezeptimportPanel extends HTMLElement {
     this.root.querySelector("#result").hidden = true;
     this.root.querySelector("#form").replaceChildren();
     this.root.querySelector("#original").replaceChildren();
-    if (sessionStorage.getItem("rezeptimport-auftrag") === id) sessionStorage.removeItem("rezeptimport-auftrag");
-    sessionStorage.removeItem(this.recoveryKey(id));
+    if (rezeptimportHost.sessionStorage.getItem("rezeptimport-auftrag") === id) rezeptimportHost.sessionStorage.removeItem("rezeptimport-auftrag");
+    rezeptimportHost.sessionStorage.removeItem(this.recoveryKey(id));
     select.querySelector(`option[value="${CSS.escape(id)}"]`)?.remove();
     select.value = "";
     this.root.querySelector("#draft-picker").hidden = select.options.length <= 1;
@@ -264,7 +284,7 @@ class RezeptimportPanel extends HTMLElement {
       this.status("Fotos werden hochgeladen …");
       const {id} = await (await this.request("", {method: "POST", body})).json();
       this.photos = [];
-      sessionStorage.setItem("rezeptimport-auftrag", id);
+      rezeptimportHost.sessionStorage.setItem("rezeptimport-auftrag", id);
       this.root.querySelector("#result").hidden = true;
       this.transitioning = false;
       this.poll(id);
@@ -293,7 +313,7 @@ class RezeptimportPanel extends HTMLElement {
       const state = this.pollState;
       if (state?.missingSince != null) {
         clearTimeout(this.timer);
-        this.poll(sessionStorage.getItem("rezeptimport-auftrag"), {...state});
+        this.poll(rezeptimportHost.sessionStorage.getItem("rezeptimport-auftrag"), {...state});
       }
       return false;
     }
@@ -307,6 +327,10 @@ class RezeptimportPanel extends HTMLElement {
     this.transitioning = false;
     this.root.querySelector("#result").inert = false;
     this.renderPages();
+    if (this.dirty && this.isConnected) {
+      clearTimeout(this.autosaveTimer);
+      this.autosaveTimer = setTimeout(() => this.flushDraft?.(), 900);
+    }
   }
 
   coverSelection(cover) {
@@ -351,7 +375,17 @@ class RezeptimportPanel extends HTMLElement {
         this.renderPages();
         this.root.querySelector("#result").hidden = true;
         this.status("Warte auf das Speichern des Entwurfs …");
-        while (active() && rezeptimportSaves.has(id)) await rezeptimportSaves.get(id);
+        // A removed iframe may never settle its promise.
+        let expired = false;
+        let timer;
+        const limit = new Promise(resolve => {
+          timer = setTimeout(() => { expired = true; resolve(); }, rezeptimportSaveWaitLimit);
+        });
+        while (active() && !expired && rezeptimportSaves.has(id)) {
+          await Promise.race([rezeptimportSaves.get(id), limit]);
+        }
+        clearTimeout(timer);
+        if (expired) rezeptimportSaves.delete(id);
       }
       if (!active()) return;
       result = await (await this.request("/" + id)).json();
@@ -366,8 +400,8 @@ class RezeptimportPanel extends HTMLElement {
       }
       this.busy = false;
       this.renderPages();
-      if (missing && sessionStorage.getItem("rezeptimport-auftrag") === id) {
-        sessionStorage.removeItem("rezeptimport-auftrag");
+      if (missing && rezeptimportHost.sessionStorage.getItem("rezeptimport-auftrag") === id) {
+        rezeptimportHost.sessionStorage.removeItem("rezeptimport-auftrag");
         this.refreshDrafts();
       }
       this.status(missing ? "Der Fotoauftrag wurde nicht gefunden." : error.message);
@@ -416,14 +450,14 @@ class RezeptimportPanel extends HTMLElement {
     let recovery;
     const remember = value => {
       try {
-        if (value) sessionStorage.setItem(recoveryKey, JSON.stringify(value));
-        else sessionStorage.removeItem(recoveryKey);
+        if (value) rezeptimportHost.sessionStorage.setItem(recoveryKey, JSON.stringify(value));
+        else rezeptimportHost.sessionStorage.removeItem(recoveryKey);
       } catch (error) {
         console.warn("Rezeptimport konnte die lokale Entwurfssicherung nicht aktualisieren:", error.message);
       }
     };
     try {
-      recovery = JSON.parse(sessionStorage.getItem(recoveryKey));
+      recovery = JSON.parse(rezeptimportHost.sessionStorage.getItem(recoveryKey));
     } catch (error) {
       console.warn("Rezeptimport konnte die lokale Entwurfssicherung nicht laden:", error.message);
     }
@@ -603,6 +637,7 @@ class RezeptimportPanel extends HTMLElement {
     let storedVersion = result.gespeicherte_version;
     let pendingSave;
     let retryDelay = 1500;
+    let missingSince = null;
     const collectChanges = submittedRows => ({
       titel: title.value.trim(), portionen: portions.value ? portions.valueAsNumber : null,
       beschreibung: description.value, zeiten: lines(times), schritte: lines(steps), utensilien: lines(tools),
@@ -629,16 +664,7 @@ class RezeptimportPanel extends HTMLElement {
       saveId: pendingSave?.id,
       newerEdits: pendingSave?.editCount !== editCount,
     });
-    const write = async (path, options, timeout, timeoutMessage) => {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(new Error(timeoutMessage)), timeout);
-      try {
-        return await (await this.request(path, {...options, signal: controller.signal})).json();
-      } finally {
-        clearTimeout(timer);
-      }
-    };
-    const sendDraft = (body, keepalive) => write("/" + id, {method: "PUT", keepalive,
+    const sendDraft = (body, keepalive) => this.timedRequest("/" + id, {method: "PUT", keepalive,
       headers: {"Content-Type": "application/json"}, body}, 30000, "Home Assistant hat das Speichern nicht bestätigt.");
     const saveDraft = async (publishRequested, automatic = false) => {
       if (this.busy) return false;
@@ -690,6 +716,7 @@ class RezeptimportPanel extends HTMLElement {
           pendingSave = undefined;
         }
         retryDelay = 1500;
+        missingSince = null;
         storedVersion = saved.gespeicherte_version;
         this.dirty = editCount !== savedEditCount;
         if (this.dirty) rememberEdits();
@@ -707,13 +734,13 @@ class RezeptimportPanel extends HTMLElement {
         if (publishRequested) {
           importing = true;
           feedback.textContent = "Rezept wird in Mealie angelegt und geprüft …";
-          const result = await write(`/${id}/mealie?version=${saved.version}`, {method: "POST"}, 90000,
+          const result = await this.timedRequest(`/${id}/mealie?version=${saved.version}`, {method: "POST"}, 90000,
             "Mealie hat den Import noch nicht bestätigt. Prüfe, ob das Rezept bereits in Mealie steht.");
           feedback.textContent = result.nur_titelbild
             ? "Titelbild in Mealie ergänzt. Änderungen am Rezept kannst du direkt in Mealie speichern."
             : "In Mealie bestätigt: " + result.titel;
           this.openDraftId = undefined;
-          sessionStorage.removeItem("rezeptimport-auftrag");
+          rezeptimportHost.sessionStorage.removeItem("rezeptimport-auftrag");
           this.refreshDrafts();
           if (result.offene_utensilien?.length) {
             feedback.textContent += " · Als Notiz übernommen: " + result.offene_utensilien;
@@ -724,10 +751,16 @@ class RezeptimportPanel extends HTMLElement {
         }
         return true;
       } catch (error) {
-        retry = !!pendingSave && (!error.status || error.status === 404 || error.status >= 500);
-        if (retry) this.dirty = true;
-        if (!retry) pendingSave = undefined;
-        if (retry && publishRequested) {
+        const unconfirmed = !!pendingSave && (!error.status || error.status === 404 || error.status >= 500);
+        missingSince = pendingSave && error.status === 404 ? missingSince ?? Date.now() : null;
+        const missing = missingSince !== null && Date.now() - missingSince >= rezeptimportMissingJobLimit;
+        retry = unconfirmed && !missing;
+        if (unconfirmed) this.dirty = true;
+        else pendingSave = undefined;
+        if (missing) {
+          feedback.textContent = "Nicht gespeichert. Dieser Entwurf existiert in Home Assistant nicht mehr. Kopiere deine Änderungen, falls du sie noch brauchst.";
+          this.refreshDrafts();
+        } else if (retry && publishRequested) {
           feedback.textContent = "Speicherung nicht bestätigt. Der Entwurf wird erneut gespeichert. Starte den Mealie-Import danach erneut.";
         } else {
           feedback.textContent = retry ? "Speicherung nicht bestätigt. Neuer Versuch folgt automatisch." :
@@ -1013,8 +1046,8 @@ class RezeptimportPanel extends HTMLElement {
       remove.disabled = cover.busy || (!cover.pending && !cover.token);
     };
     const loadImage = async (target, path, previous) => {
-      const response = await this.request("/" + id + "/" + path);
-      const blob = await response.blob();
+      const blob = await this.timedRequest("/" + id + "/" + path, {}, 30000,
+        "Das Bild konnte nicht rechtzeitig geladen werden.", response => response.blob());
       if (!target.isConnected) return;
       const url = URL.createObjectURL(blob);
       if (previous) {
@@ -1030,7 +1063,8 @@ class RezeptimportPanel extends HTMLElement {
       showButtons();
       feedback.textContent = "Bild wird aufbereitet …";
       try {
-        const result = await (await this.request("/" + id + "/titelbild", options)).json();
+        const result = await this.timedRequest("/" + id + "/titelbild", options, 60000,
+          "Das Bild wurde nicht rechtzeitig aufbereitet.");
         previewURL = await loadImage(preview, result.titelbild, previewURL);
         preview.hidden = false;
         base.hidden = false;
@@ -1063,12 +1097,14 @@ class RezeptimportPanel extends HTMLElement {
       const hasSuggestion = pages[suggestion?.seite - 1] === select.value && proposed.every(goodPoint);
       corners = hasSuggestion ? proposed : fullFrame;
       rotation = hasSuggestion && [0, 90, 180, 270].includes(suggestion.drehung) ? suggestion.drehung : 0;
+      const prepareSuggestion = initial && !hasSavedChoice && hasSuggestion;
+      // Mark the cover before loading the page so an import cannot overtake it.
+      if (prepareSuggestion) cover.pending = true;
       try {
         photo.removeAttribute("src");
         originalURL = await loadImage(photo, select.value + "-vorschau", originalURL);
         showCorners();
-        if (initial && !hasSavedChoice && hasSuggestion) {
-          cover.pending = true;
+        if (prepareSuggestion) {
           await preparePage();
           if (!cover.token) cover.pending = false;
         } else if (initial && !cover.token) {
@@ -1077,6 +1113,7 @@ class RezeptimportPanel extends HTMLElement {
           feedback.textContent = "Markiere die vier Ecken auf dieser Seite und bereite das Bild auf.";
         }
       } catch (error) {
+        if (prepareSuggestion) cover.pending = false;
         feedback.textContent = error.message;
       } finally {
         cover.busy = false;
@@ -1173,12 +1210,18 @@ class RezeptimportPanel extends HTMLElement {
     separate.onchange = async () => {
       const [file] = separate.files;
       if (!file) return;
+      const previouslyPending = cover.pending;
       cover.busy = true;
+      cover.pending = true;
       showButtons();
       try {
         const body = new FormData();
-        body.append("foto", await this.preparePhoto(file), "gerichtsfoto.jpg");
-        cover.pending = true;
+        try {
+          body.append("foto", await this.preparePhoto(file), "gerichtsfoto.jpg");
+        } catch (error) {
+          cover.pending = previouslyPending;
+          throw error;
+        }
         await prepare({method: "POST", body});
       } catch (error) {
         feedback.textContent = error.message;

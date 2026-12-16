@@ -2,6 +2,221 @@ const assert = require("node:assert/strict");
 const {resolve} = require("node:path");
 const {chromium} = require("playwright");
 
+// Load the panel the way Home Assistant does: a new iframe per visit, with a shared hass object.
+async function runFramed(browser) {
+  const page = await browser.newPage({colorScheme: "dark"});
+  page.setDefaultTimeout(10000);
+  const errors = [];
+  const prompts = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("dialog", dialog => { prompts.push(dialog.message()); dialog.accept(); });
+  const url = "https://rezeptimport.test/";
+  await page.route(url, route => route.fulfill({contentType: "text/html", body: "<main></main>"}));
+  await page.route(url + "panel.js", route => route.fulfill({
+    contentType: "text/javascript", path: resolve("custom_components/rezeptimport/panel.js"),
+  }));
+  await page.goto(url);
+  await page.clock.install();
+  await page.evaluate(() => {
+    const id = "a".repeat(32);
+    const token = "f".repeat(64);
+    const pixel = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="),
+      char => char.charCodeAt(0));
+    const state = window.server = {
+      held: {}, log: [], gone: false, version: 0, saveId: null, saves: 0,
+      draft: {titel: "Suppe", portionen: 2, beschreibung: "", dauer: {}, zeiten: [], zutaten: [{name: "Salz"}],
+        schritte: ["Kochen"], utensilien: [], pruefhinweise: [], naehrwerte: {}},
+    };
+    // Requests of a held kind wait until the test answers them.
+    const hold = kind => kind in state.held ? new Promise(resolve => state.held[kind].push(resolve)) : "ok";
+    const json = value => new Response(JSON.stringify(value));
+    const error = status => new Response("Fehler " + status, {status});
+    window.answer = (kind, reply = "ok") => state.held[kind].shift()(reply);
+    const hass = window.hass = {user: {id: "user"}, themes: {darkMode: false}, fetchWithAuth: async (path, options = {}) => {
+      const method = options.method || "GET";
+      if (path === "/api/rezeptimport") {
+        if (method === "POST") throw new TypeError("Upload unterbrochen");
+        return json(state.gone ? [] : [{id, titel: state.draft.titel}]);
+      }
+      if (method === "PUT") {
+        state.saves++;
+        const draft = JSON.parse(options.body);
+        const reply = await hold("save");
+        if (reply === "offline") throw new TypeError("Offline");
+        if (state.gone) return error(404);
+        if (draft.speicher_id !== state.saveId) {
+          if (draft.gespeicherte_version !== String(state.version)) return error(409);
+          state.saveId = draft.speicher_id;
+          state.version++;
+          const {speicher_id, gespeicherte_version, ...changes} = draft;
+          Object.assign(state.draft, changes);
+        }
+        return json({entwurf: state.draft, version: "v", gespeicherte_version: String(state.version)});
+      }
+      if (path.includes("/mealie?")) {
+        state.log.push("import:" + (state.draft.titelbild ? "cover" : "none"));
+        return json({titel: state.draft.titel});
+      }
+      if (path.endsWith("-vorschau")) return await hold("preview") === "ok" ? new Response(new Blob([pixel])) : error(400);
+      if (path.endsWith("/titelbild")) return json({titelbild: token});
+      if (path.endsWith(token)) return new Response(new Blob([pixel]));
+      if (path.endsWith("/katalog")) return json({units: [], tools: [], unit_variants: [], tool_variants: []});
+      return json({status: "fertig", entwurf: state.draft, bilder: ["seite-1.jpg"], nutrients: {},
+        gespeicherte_version: String(state.version), speicher_id: state.saveId});
+    }};
+    window.openPanel = async () => {
+      sessionStorage.setItem("rezeptimport-auftrag", id);
+      const frame = document.createElement("iframe");
+      frame.style = "width:900px;height:700px";
+      document.body.append(frame);
+      const inner = frame.contentWindow;
+      inner.document.open();
+      inner.document.write("<!doctype html><script src='https://rezeptimport.test/panel.js'></scr" + "ipt>");
+      inner.document.close();
+      await new Promise(resolve => inner.addEventListener("load", resolve));
+      inner.addEventListener("pagehide", () => inner.document.body.replaceChildren());
+      window.panel = inner.document.createElement("rezeptimport-panel");
+      panel.hass = hass;
+      inner.document.body.append(panel);
+    };
+    window.closePanel = () => document.querySelector("iframe").remove();
+  });
+  const view = page.frameLocator("iframe");
+  const description = view.getByLabel("Beschreibung");
+  const publish = view.getByRole("button", {name: "Neu in Mealie anlegen"});
+  const open = () => page.evaluate(() => window.openPanel());
+  const close = () => page.evaluate(() => window.closePanel());
+  const answer = (kind, reply) => page.evaluate(([kind, reply]) => window.answer(kind, reply), [kind, reply]);
+  const held = kind => page.waitForFunction(kind => window.server.held[kind].length === 1, kind);
+  const log = () => page.evaluate(() => window.server.log);
+
+  // Home Assistant's theme wins over the device setting, also when it changes later.
+  await open();
+  await description.waitFor();
+  const card = () => page.evaluate(() => getComputedStyle(panel.root.querySelector("section")).backgroundColor);
+  assert.equal(await card(), "rgb(255, 255, 255)");
+  await page.evaluate(() => { panel.hass = {...window.hass, themes: {darkMode: true}}; });
+  assert.equal(await card(), "rgb(32, 40, 50)");
+  await close();
+
+  // Leave during a save with newer edits, then return before and after it has finished.
+  for (const returnEarly of [true, false]) {
+    await page.evaluate(() => { window.server.held.save = []; });
+    await open();
+    await description.fill("Erster Stand " + returnEarly);
+    await held("save");
+    const latest = "Letzter Stand " + returnEarly;
+    await description.fill(latest);
+    await close();
+    if (returnEarly) {
+      await open();
+      await view.getByText("Warte auf das Speichern des Entwurfs …").waitFor();
+    }
+    await answer("save");
+    await held("save");
+    await answer("save");
+    await page.waitForFunction(() => window.rezeptimportRunningSaves.size === 0);
+    if (!returnEarly) await open();
+    await description.waitFor();
+    assert.equal(await description.inputValue(), latest);
+    await page.evaluate(() => { delete window.server.held.save; });
+    await description.fill(latest + " ergänzt");
+    await view.getByText("Automatisch gespeichert.").waitFor();
+    assert.equal(await page.evaluate(() => window.server.draft.beschreibung), latest + " ergänzt");
+    await close();
+  }
+  assert.deepEqual(prompts, []);
+
+  // A save whose iframe never settles must not block the panel forever.
+  await page.evaluate(() => window.rezeptimportRunningSaves.set("a".repeat(32), new Promise(() => {})));
+  await open();
+  await view.getByText("Warte auf das Speichern des Entwurfs …").waitFor();
+  await page.clock.fastForward(36000);
+  await description.waitFor();
+  await close();
+
+  // Suggested cover: an import cannot overtake the page that is still loading.
+  await page.evaluate(() => {
+    window.server.held.preview = [];
+    window.server.draft.bildvorschlag = {seite: 1, oben_links: [0, 0], oben_rechts: [1, 0],
+      unten_rechts: [1, 1], unten_links: [0, 1], drehung: 0};
+  });
+  await open();
+  await held("preview");
+  await publish.click();
+  const preparing = view.getByText("Das Titelbild wird noch aufbereitet.");
+  await preparing.waitFor();
+  assert.deepEqual(await log(), []);
+  await answer("preview", "error");
+  await view.getByText("Fehler 400").waitFor();
+  await publish.click();
+  await view.getByText("In Mealie bestätigt: Suppe").waitFor();
+  assert.deepEqual(await log(), ["import:none"]);
+  await close();
+  await open();
+  await held("preview");
+  await answer("preview");
+  await view.getByText("Aufbereitetes Bild ausgewählt.").waitFor();
+  await publish.click();
+  await view.getByText("In Mealie bestätigt: Suppe").waitFor();
+  assert.deepEqual(await log(), ["import:none", "import:cover"]);
+
+  // Separate dish photo: the same applies while the browser prepares the file.
+  await page.evaluate(() => {
+    delete window.server.held.preview;
+    panel.preparePhoto = () => new Promise((resolve, reject) => { window.rejectPhoto = reject; });
+  });
+  const separate = view.getByLabel("Separates Gerichtsfoto");
+  await separate.setInputFiles({name: "gericht.jpg", mimeType: "image/jpeg", buffer: Buffer.from("test")});
+  await publish.click();
+  await preparing.waitFor();
+  assert.equal((await log()).length, 2);
+  await page.evaluate(() => window.rejectPhoto(new Error("Foto unlesbar")));
+  await view.getByText("Foto unlesbar").waitFor();
+  await publish.click();
+  await view.getByText("In Mealie bestätigt: Suppe").waitFor();
+  assert.equal((await log()).length, 3);
+  await close();
+
+  // Autosave resumes after a failed upload started with unsaved edits.
+  await page.evaluate(() => { window.server.held.save = []; });
+  await open();
+  await description.fill("Vor dem Upload");
+  await held("save");
+  await answer("save", "offline");
+  await view.getByText("Speicherung nicht bestätigt. Neuer Versuch folgt automatisch.").waitFor();
+  await page.evaluate(() => {
+    panel.preparePhoto = async photo => photo;
+    panel.photos = [new File(["test"], "foto.jpg")];
+    panel.submit();
+  });
+  await held("save");
+  await answer("save", "offline");
+  await view.getByText("Upload unterbrochen").waitFor();
+  assert.match(prompts.pop(), /Trotzdem wechseln/);
+  await page.evaluate(() => {
+    const waiting = window.server.held.save;
+    delete window.server.held.save;
+    waiting.forEach(resolve => resolve("ok"));
+  });
+  await view.getByText("Automatisch gespeichert.").waitFor();
+  assert.equal(await page.evaluate(() => window.server.draft.beschreibung), "Vor dem Upload");
+
+  // A draft deleted elsewhere stops retrying but keeps the local text.
+  await page.evaluate(() => { window.server.gone = true; });
+  await description.fill("Nach dem Löschen");
+  await view.getByText("Speicherung nicht bestätigt. Neuer Versuch folgt automatisch.").waitFor();
+  await page.clock.fastForward(181000);
+  await view.getByText("Dieser Entwurf existiert in Home Assistant nicht mehr.").waitFor();
+  const saves = await page.evaluate(() => window.server.saves);
+  await page.clock.fastForward(120000);
+  assert.equal(await page.evaluate(() => window.server.saves), saves);
+  assert.equal(await description.inputValue(), "Nach dem Löschen");
+  assert.deepEqual(prompts, []);
+  assert.deepEqual(errors, []);
+  await page.close();
+}
+
 async function run() {
   const browser = await chromium.launch({executablePath: process.env.REZEPTIMPORT_BROWSER || undefined});
   try {
@@ -393,6 +608,7 @@ async function run() {
     }
     await isolated.getByRole("button", {name: "Neu in Mealie anlegen"}).click();
     await isolated.getByText("In Mealie bestätigt: Kartoffelpüree").waitFor();
+    await runFramed(browser);
   } finally {
     await browser.close();
   }

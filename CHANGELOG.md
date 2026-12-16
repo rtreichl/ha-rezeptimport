@@ -1,5 +1,13 @@
 # Änderungen
 
+## 0.4.11
+
+- Der Mealie-Import wartet auf das vorgeschlagene Titelbild oder ein separates Gerichtsfoto, auch solange dessen Vorlage noch lädt. Schlägt das Laden fehl, bleibt der Import möglich.
+- Beim Verlassen und Wiederöffnen des Panels werden laufende Speichervorgänge auch im eigenen Frame erkannt. Eigene Änderungen melden keinen falschen Konflikt mehr.
+- Die Farben folgen dem hellen oder dunklen Modus von Home Assistant statt der Geräteeinstellung.
+- Wurde ein geöffneter Entwurf an anderer Stelle gelöscht, endet die Wiederholung nach drei Minuten mit einem Hinweis.
+- Nach einem fehlgeschlagenen Foto-Upload wird das automatische Speichern fortgesetzt.
+
 ## 0.4.10
 
 - Das eingebettete Panel hat eigene Farben und sichtbare Rahmen für Eingabefelder, Buttons und Rezeptbereiche im hellen und dunklen Modus.
