@@ -13,11 +13,11 @@ from .cover import FULL_FRAME
 from .draft_fields import NUTRIENTS, TOOL_VARIANTS, UNIT_VARIANTS, display_draft
 from .ingredients import key, link_ingredients
 from .jobs import (
-    COVER, JOB, MAX_PAGES, MAX_PHOTO, cover_path, create_job, delete_draft, draft_revision,
+    COVER, IMPORT_STARTED, JOB, MAX_PAGES, MAX_PHOTO, cover_path, create_job, delete_draft, draft_revision,
     job_status, mark_imported, open_drafts, photo_extension, preview_file,
     read_cover, read_job, retouch_status, save_cover, validate_draft, write_json,
 )
-from .mealie import ImportErrorMessage, Mealie, MealieHTTPError, publish
+from .mealie import ImportErrorMessage, Mealie, MealieHTTPError, import_state, publish
 from .worker_files import WORKER_HEARTBEAT, heartbeat_mtime
 
 class RezeptView(HomeAssistantView):
@@ -43,6 +43,20 @@ class RezeptView(HomeAssistantView):
             raise ImportErrorMessage("Bitte die Mealie-Verbindung unter Rezeptimport → Neu konfigurieren einrichten.")
         base, token = entry.data["url"], entry.data["token"]
         return Mealie(async_get_clientsession(hass), base, token)
+
+    async def reconcile_import(self, hass, job_id, user, state):
+        """Settle an import that started without a recorded result."""
+        try:
+            result, hint = await import_state(await self.mealie(hass), job_id)
+        except ImportErrorMessage as err:
+            self.check_auth(hass, err)
+            return {"status": "import_offen"}
+        job, _ = await hass.async_add_executor_job(read_job, job_id, user.id)
+        if result == "importiert":
+            await hass.async_add_executor_job(mark_imported, job)
+            return {**state, "importiert": True, "import_hinweis": hint}
+        await hass.async_add_executor_job(lambda: (job / IMPORT_STARTED).unlink(missing_ok=True))
+        return {**state, "titelbild_offen": result == "titelbild"}
 
     async def post(self, request, job_id=None, photo=None):
         hass, user = self.context(request)
@@ -115,11 +129,14 @@ class RezeptView(HomeAssistantView):
                         except web.HTTPNotFound:
                             return None
 
+                    async def before_write():
+                        await hass.async_add_executor_job((job / IMPORT_STARTED).touch)
+
                     locks = hass.data[DOMAIN]
                     async with locks.for_key("title:" + key(draft["titel"])):
                         result, pending = await publish(
                             api, draft, job_id, user.name or user.id, cover,
-                            confirmed=confirmed, load_cover=load_original_cover, locks=locks,
+                            before_write=before_write, confirmed=confirmed, load_cover=load_original_cover, locks=locks,
                         )
                     await hass.async_add_executor_job(mark_imported, job)
                 except ImportErrorMessage as err:
@@ -191,6 +208,8 @@ class RezeptView(HomeAssistantView):
             state = await hass.async_add_executor_job(
                 job_status, job_id, user.id, hass.data.get(FOOD_CATALOG)
             )
+            if state.pop("import_offen", False):
+                state = await self.reconcile_import(hass, job_id, user, state)
         if state["status"] == "fertig":
             state["nutrients"] = {field: [label, unit] for field, (label, unit, _) in NUTRIENTS.items()}
         return self.json(state)
@@ -237,16 +256,23 @@ class RezeptView(HomeAssistantView):
                                   "gespeicherte_version": state["gespeicherte_version"]})
             if state["importiert"]:
                 raise web.HTTPConflict(text="Dieses Rezept ist bereits in Mealie importiert. Ändere es direkt in Mealie.")
+            if state["import_offen"]:
+                raise web.HTTPConflict(text="Der Import nach Mealie ist noch nicht bestätigt. Öffne den Entwurf erneut.")
             if (expected := draft.get("gespeicherte_version")) is not None and expected != state["gespeicherte_version"]:
                 raise web.HTTPConflict(text="Dieser Entwurf wurde anderswo geändert. Öffne ihn erneut, bevor du speicherst.")
             changes = {name: draft[name] for name in editable if name in draft}
             if "zutaten" in changes:
-                # Only carry server-resolved IDs forward for unchanged ingredient names.
-                known = {row["name"]: row.get("mealie_food_id") for row in state["entwurf"]["zutaten"]
-                         if not row.get("mealie_food_choice")}
+                # Only accept IDs this draft already holds. Names can be shared by several foods.
+                known = {}
+                for row in state["entwurf"]["zutaten"]:
+                    if not row.get("mealie_food_choice"):
+                        known.setdefault(row["name"], set()).add(row.get("mealie_food_id"))
+                linked = set().union(*known.values()) - {None}
                 for row in changes["zutaten"]:
-                    row.pop("mealie_food_id", None)
-                    if not row.get("mealie_food_choice") and (food_id := known.get(row["name"].strip())):
+                    same_name = known.get(row["name"].strip(), set())
+                    by_name = next(iter(same_name)) if len(same_name) == 1 else None
+                    food_id = row.pop("mealie_food_id", by_name)
+                    if not row.get("mealie_food_choice") and isinstance(food_id, str) and food_id in linked:
                         row["mealie_food_id"] = food_id
             draft = {**state["entwurf"], **changes}
             await hass.async_add_executor_job(validate_draft, job, draft)

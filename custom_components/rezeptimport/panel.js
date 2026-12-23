@@ -219,7 +219,7 @@ class RezeptimportPanel extends HTMLElement {
 
   draftLabel(draft) {
     const label = {wartet: "Fotoauftrag wartet", liest: "Fotoauftrag wird ausgelesen",
-      fehler: "Fotoauftrag fehlgeschlagen"}[draft.status];
+      unterbrochen: "Fotoauftrag unterbrochen", fehler: "Fotoauftrag fehlgeschlagen"}[draft.status];
     return label ? label + " · " + new Date(draft.created * 1000).toLocaleString("de-DE",
       {dateStyle: "short", timeStyle: "short"}) : draft.titel;
   }
@@ -229,7 +229,7 @@ class RezeptimportPanel extends HTMLElement {
     try {
       const drafts = await (await this.request("")).json();
       if (!this.isConnected) return;
-      this.pendingJobs = drafts.some(draft => ["wartet", "liest"].includes(draft.status));
+      this.pendingJobs = drafts.some(draft => ["wartet", "liest", "unterbrochen"].includes(draft.status));
       const select = this.root.querySelector("#drafts");
       const options = [["", "Entwurf öffnen …"], ...drafts.map(draft => [draft.id, this.draftLabel(draft)])];
       // Replacing unchanged options would close a menu the user has just opened.
@@ -272,9 +272,10 @@ class RezeptimportPanel extends HTMLElement {
     rezeptimportHost.sessionStorage.removeItem(this.recoveryKey(id));
   }
 
-  closeImported(id) {
+  closeImported(id, hint) {
     this.closeDraft(id);
-    this.status("Dieses Rezept ist bereits in Mealie importiert. Weitere Änderungen nimmst du direkt in Mealie vor. Du kannst jetzt das nächste Rezept auswählen.");
+    this.status("Dieses Rezept ist bereits in Mealie importiert. Weitere Änderungen nimmst du direkt in Mealie vor. Du kannst jetzt das nächste Rezept auswählen." +
+      (hint ? " Hinweis: " + hint : ""));
     this.refreshDrafts();
   }
 
@@ -475,6 +476,12 @@ class RezeptimportPanel extends HTMLElement {
       wait(result.status === "wartet" ? "Wartet auf CodexInHA …" : "Codex liest die Fotos aus …", false);
       return;
     }
+    if (result.wiederholbar || result.status === "import_offen") {
+      state.waiting = true;
+      wait(result.wiederholbar ? result.meldung + " Der Auftrag wird danach fortgesetzt."
+        : "Mealie ist nicht erreichbar. Ob der Import abgeschlossen wurde, wird weiter geprüft …", false);
+      return;
+    }
     state.waiting = false;
     try {
       this.busy = false;
@@ -484,9 +491,11 @@ class RezeptimportPanel extends HTMLElement {
         this.status(result.meldung);
         this.refreshDrafts();
       }
-      else if (result.importiert) this.closeImported(id);
+      else if (result.importiert) this.closeImported(id, result.import_hinweis);
       else {
-        this.status(state.note || "Entwurf fertig.");
+        this.status(result.titelbild_offen
+          ? "Das Rezept ist in Mealie gespeichert, nur das Titelbild fehlt. Starte den Import erneut, um es hochzuladen. Andere Änderungen nimmst du direkt in Mealie vor."
+          : state.note || "Entwurf fertig.");
         await this.showDraft(id, result);
         this.refreshDrafts();
       }
@@ -720,6 +729,7 @@ class RezeptimportPanel extends HTMLElement {
         mealie_food_choice: row.foodChoice.value || null,
         mealie_food_create: row.createFood.checked,
         mealie_unit_choice: row.unitChoice.value || null,
+        mealie_food_id: row.name.value.trim() === row.item.name && !row.item.mealie_food_choice ? row.item.mealie_food_id ?? null : null,
         mealie_originalname: row.name.value.trim() === row.item.name ? row.item.mealie_originalname : undefined,
         einheit: row.einheit.value || null, gruppe: row.gruppe.value || null, notiz: row.notiz.value || null,
       })),
@@ -822,9 +832,16 @@ class RezeptimportPanel extends HTMLElement {
           return false;
         }
         // Another tab or an earlier attempt may have imported this draft.
-        if (publishRequested && error.status === 409 && await this.timedRequest("/" + id, {}, 10000, "").then(state => state.importiert).catch(() => false)) {
-          this.closeImported(id);
-          return true;
+        if (publishRequested && error.status === 409) {
+          const state = await this.timedRequest("/" + id, {}, 30000, "").catch(() => null);
+          if (state?.importiert) {
+            this.closeImported(id, state.import_hinweis);
+            return true;
+          }
+          if (importing && (!state || state.status === "import_offen")) {
+            this.checkImport(id);
+            return false;
+          }
         }
         const unconfirmed = !!pendingSave && (!error.status || error.status === 404 || error.status >= 500);
         missingSince = pendingSave && error.status === 404 ? missingSince ?? Date.now() : null;

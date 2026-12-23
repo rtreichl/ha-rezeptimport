@@ -27,6 +27,8 @@ MAX_PAGES = 6
 MAX_QUEUED = 8
 QUEUE_WAIT_SECONDS = 7200
 WORKER_TASK_TIMEOUT = 600
+WORKER_ATTEMPTS = 3
+IMPORT_STARTED = "import-begonnen"
 JOB = re.compile(r"[0-9a-f]{32}")
 COVER = re.compile(r"[0-9a-f]{64}")
 IMPORTED_RETENTION = timedelta(hours=24)
@@ -164,7 +166,8 @@ def open_drafts(owner):
             job, order = read_job(job_id, owner)
             if (job / "import-bestaetigt").exists() or expired(job, time.time()):
                 continue
-            status = worker_state(job, order)["status"]
+            state = worker_state(job, order)
+            status = "unterbrochen" if state.get("wiederholbar") else state["status"]
             draft = json.loads((job / "entwurf.json").read_text(encoding="utf-8")) if status == "fertig" else {"titel": None}
             results.append({"id": job_id, "titel": draft["titel"], "created": order["created"], "status": status})
         except (web.HTTPNotFound, OSError, ValueError, KeyError):
@@ -189,8 +192,9 @@ def delete_draft(job_id, owner):
         except BlockingIOError as err:
             raise web.HTTPConflict(text="Für diesen Entwurf läuft noch ein Auftrag. Bitte warte, bis er abgeschlossen ist.") from err
         read_job(job_id, owner)
+        state = worker_state(job, order)
         if (job / "import-bestaetigt").exists() or (
-                not (job / "entwurf.json").is_file() and worker_state(job, order)["status"] != "fehler"):
+                not (job / "entwurf.json").is_file() and (state["status"] != "fehler" or state.get("wiederholbar"))):
             raise web.HTTPConflict(text="Dieser Auftrag ist kein offener Entwurf.")
         shutil.rmtree(job)
     except OSError as err:
@@ -207,7 +211,10 @@ def worker_state(job, order):
     if state["status"] == "wartet" and time.time() - order["created"] >= QUEUE_WAIT_SECONDS:
         state = {"status": "fehler", "meldung": "Die Wartezeit des Auftrags ist abgelaufen. Lade die Fotos erneut hoch."}
     elif state["status"] == "liest" and time.time() - path.stat().st_mtime > WORKER_TASK_TIMEOUT:
-        state = {"status": "fehler", "meldung": "Kein Ergebnis von CodexInHA. Prüfe, ob der Rezept-Worker läuft."}
+        attempts = state.get("versuche", 0)
+        # The worker resumes an interrupted job until its attempts are used up.
+        state = {"status": "fehler", "meldung": "Kein Ergebnis von CodexInHA. Prüfe, ob der Rezept-Worker läuft.",
+                 "wiederholbar": type(attempts) is int and attempts < WORKER_ATTEMPTS}
     return state
 
 
@@ -220,6 +227,7 @@ def job_status(job_id, owner, food_catalog=None):
         state["speicher_id"] = draft.pop("speicher_id", None)
         state["entwurf"] = display_draft(link_ingredients(draft, food_catalog))
         state["importiert"] = (job / "import-bestaetigt").exists()
+        state["import_offen"] = not state["importiert"] and (job / IMPORT_STARTED).exists()
     state["bilder"] = order["bilder"]
     return state
 

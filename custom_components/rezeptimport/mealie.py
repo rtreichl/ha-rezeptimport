@@ -268,14 +268,34 @@ def verify_recipe(expected, saved):
         raise ImportErrorMessage("Mealie konnte die Zutaten und Einheiten nicht vollständig bestätigen.")
 
 
-async def publish(api, draft, job_id, uploader, cover, *, confirmed=False, load_cover=None, locks=None):
+async def import_state(api, job_id):
+    """Ask Mealie what became of an import whose result was never recorded."""
+    existing = await api.request("GET", f"/recipes/{UUID(job_id)}", missing=True)
+    if not existing:
+        return "fehlt", None
+    extras = existing.get("extras") or {}
+    if extras.get("rezeptimport_titelbild") and not existing.get("image"):
+        return "titelbild", None
+    try:
+        verify_recipe(json.loads(extras["rezeptimport_pruefung"]), existing)
+    except ImportErrorMessage as err:
+        return "importiert", str(err)
+    except (ValueError, KeyError, TypeError):
+        return "importiert", "Prüfe die Angaben in Mealie."
+    return "importiert", None
+
+
+async def publish(api, draft, job_id, uploader, cover, *, before_write, confirmed=False, load_cover=None, locks=None):
     """Create one recipe and resume a failed image upload on the same recipe."""
     path = f"/recipes/{UUID(job_id)}"
     revision = sha256(json.dumps(draft, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     try:
         existing = await api.request("GET", path, missing=True)
         confirmation = None
-        if not existing:
+        if existing:
+            # Mealie may have finished an earlier attempt after it was reported missing.
+            await before_write()
+        else:
             title = draft["titel"].strip()
             matches = await api.entries("/recipes", search=title)
             if any(key(item["name"]) == key(title) for item in matches):
@@ -326,6 +346,7 @@ async def publish(api, draft, job_id, uploader, cover, *, confirmed=False, load_
             payload["extras"]["rezeptimport_revision"] = revision
             data = FormData()
             data.add_field("archive", zip_payload(payload), filename="rezept.zip", content_type="application/zip")
+            await before_write()
             slug = await api.request("POST", "/recipes/create/zip", data=data)
             if not isinstance(slug, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", slug):
                 raise ImportErrorMessage("Mealie hat keine gültige Rezeptadresse zurückgegeben.")

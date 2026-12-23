@@ -1,5 +1,11 @@
 # Änderungen
 
+## 0.4.17
+
+- Bleibt das Ergebnis eines Imports offen, etwa nach einem Neustart von Home Assistant, fragt Rezeptimport direkt in Mealie nach dem Rezept. Der Entwurf bleibt geschlossen, bis Mealie antwortet. Fehlt nur das Titelbild, lässt es sich mit einem erneuten Import nachreichen.
+- Jede Zutat behält beim Speichern ihre eigene Mealie-Verknüpfung, auch wenn mehrere Mealie-Zutaten gleich heißen.
+- Unterbrochene Fotoaufträge, die der Worker noch fortsetzen kann, werden als unterbrochen angezeigt und lassen sich nicht mehr löschen.
+
 ## 0.4.16
 
 - Bleibt die Antwort auf einen Mealie-Import aus, schließt das Panel den Entwurf und prüft weiter, bis das Ergebnis feststeht. Wurde der Import nicht abgeschlossen, öffnet sich der gespeicherte Entwurf wieder.

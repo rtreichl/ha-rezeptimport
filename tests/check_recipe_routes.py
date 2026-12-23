@@ -131,9 +131,13 @@ async def run():
         jobs.write_json(folder / "entwurf.json", draft)
         view = views.RezeptView()
         received = []
+        interrupted = []
         async def mock_mealie(hass):
             return None
-        async def mock_publish(api, draft, job_id, uploader, cover, *, confirmed, load_cover, locks):
+        async def mock_publish(api, draft, job_id, uploader, cover, *, before_write, confirmed, load_cover, locks):
+            if interrupted:
+                await before_write()
+                raise ConnectionError("Home Assistant stopped")
             if confirmed:
                 raise module.ImportErrorMessage("Dieses Rezept wurde bereits importiert.")
             received.append((draft, job_id, uploader, cover))
@@ -267,7 +271,63 @@ async def run():
                 [("a", "Karotte", None, ["Möhrchen"]), ("b", "Karotte", None, [])])
             restored = (await (await client.get(linked_url)).json())["entwurf"]["zutaten"][0]
             assert (restored["mealie_food_id"], restored["mealie_status"]) == ("a", "verknüpft")
+
+            # Two foods can share a display name, so links follow the row and not the name.
+            app["hass"].data[module.FOOD_CATALOG] = module.index_foods(
+                [("a", "Karotte", None, ["Möhrchen"]), ("b", "Karotte", None, ["Rübli"])])
+            jobs.write_json(jobs.QUEUE / linked / "entwurf.json", {**draft, "zutaten": [{"name": "Möhrchen"}, {"name": "Rübli"}]})
+            state = await (await client.put(linked_url, json={**draft, "zutaten": [{"name": "Möhrchen"}, {"name": "Rübli"}]})).json()
+            assert [(row["name"], row["mealie_food_id"]) for row in state["entwurf"]["zutaten"]] == [("Karotte", "a"), ("Karotte", "b")]
+            app["hass"].data[module.FOOD_CATALOG] = None
+            for sent, expected in (
+                    ([{"mealie_food_id": "b"}, {"mealie_food_id": "a"}], ["b", "a"]),
+                    ([{"mealie_food_id": "a"}, {"mealie_food_id": "foreign"}], ["a", None]),
+                    ([{}, {}], [None, None])):
+                state = await (await client.put(linked_url, json={
+                    **draft, "zutaten": [{"name": "Karotte", **row} for row in sent]})).json()
+                assert [row["mealie_food_id"] for row in state["entwurf"]["zutaten"]] == expected
+            app["hass"].data[module.FOOD_CATALOG] = ({}, {}, {})
+
+            # An import that started without a recorded result is settled by asking Mealie.
+            marker = jobs.QUEUE / linked / jobs.IMPORT_STARTED
+            answer = []
+            async def mock_import_state(api, job_id):
+                assert job_id == linked
+                if not answer:
+                    raise module.ImportErrorMessage("Mealie konnte nicht erreicht werden.")
+                return answer[0]
+            views.import_state = mock_import_state
+            for outcome in ("fehlt", "titelbild", "importiert"):
+                saved = await client.put(linked_url, json=draft)
+                assert saved.status == 200, await saved.text()
+                interrupted.append(True)
+                stopped = await client.post(linked_url + "/mealie", params={"version": (await saved.json())["version"]})
+                interrupted.clear()
+                assert stopped.status == 500 and marker.exists()
+                assert await (await client.get(linked_url)).json() == {"status": "import_offen"}
+                blocked = await client.put(linked_url, json=draft)
+                assert blocked.status == 409 and "noch nicht bestätigt" in await blocked.text()
+                answer.append((outcome, None))
+                state = await (await client.get(linked_url)).json()
+                answer.clear()
+                assert state["importiert"] is (outcome == "importiert") and state["status"] == "fertig"
+                assert state.get("titelbild_offen", False) is (outcome == "titelbild")
+            assert (jobs.QUEUE / linked / "import-bestaetigt").exists()
+            assert (await client.put(linked_url, json=draft)).status == 409
             shutil.rmtree(jobs.QUEUE / linked)
+
+            # An interrupted job the worker can still resume must not be deleted.
+            stale = jobs.create_job([("jpg", image.getvalue())], "owner")
+            stale_status = jobs.QUEUE / stale / "status.json"
+            for attempts, status in ((1, "unterbrochen"), (3, "fehler")):
+                jobs.write_json(stale_status, {"status": "liest", "versuche": attempts})
+                old = time.time() - 700
+                os.utime(stale_status, (old, old))
+                assert [row["status"] for row in await (await client.get(root)).json()] == [status]
+                assert (await (await client.get(root + "/" + stale)).json())["wiederholbar"] is (attempts == 1)
+                if sys.platform != "win32":
+                    assert (await client.delete(root + "/" + stale)).status == (409 if attempts == 1 else 204)
+            shutil.rmtree(jobs.QUEUE / stale, ignore_errors=True)
 
             # A failed job stays listed until its owner removes it.
             failed = jobs.create_job([("jpg", image.getvalue())], "owner")

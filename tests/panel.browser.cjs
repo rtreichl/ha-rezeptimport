@@ -295,6 +295,50 @@ async function runFramed(browser) {
   }
   await page.evaluate(() => window.restoreFetch());
 
+  // While Mealie cannot confirm an import, its draft stays closed. A refused import is checked too.
+  await page.evaluate(() => {
+    const original = window.hass.fetchWithAuth;
+    window.restoreFetch = () => { window.hass.fetchWithAuth = original; };
+    window.reply = {};
+    window.hass.fetchWithAuth = async (path, options = {}) => {
+      if (path.includes("/mealie?")) {
+        window.reply = {status: "import_offen"};
+        return new Response("Mealie konnte nicht erreicht werden.", {status: 409});
+      }
+      const response = await original(path, options);
+      if (options.method || !path.endsWith("/" + "a".repeat(32))) return response;
+      return new Response(JSON.stringify({...await response.json(), ...window.reply}));
+    };
+  });
+  await open();
+  await publish.click();
+  await view.getByText("Mealie ist nicht erreichbar.").waitFor();
+  assert.equal(await description.count(), 0);
+  assert.equal(await view.locator("#drafts").isEnabled(), true);
+  await page.evaluate(() => { window.reply = {titelbild_offen: true}; });
+  await page.clock.runFor(2500);
+  await view.getByText("nur das Titelbild fehlt").waitFor();
+  await publish.click();
+  await view.getByText("Mealie ist nicht erreichbar.").waitFor();
+  await page.evaluate(() => { window.reply = {importiert: true, import_hinweis: "Tags fehlen."}; });
+  await page.clock.runFor(2500);
+  await view.getByText("Hinweis: Tags fehlen.").waitFor();
+  assert.equal(await description.count(), 0);
+  await close();
+  await page.evaluate(() => window.restoreFetch());
+
+  // Each ingredient row sends its own link, unless the ingredient was renamed.
+  await page.evaluate(() => {
+    window.previousIngredients = window.server.draft.zutaten;
+    window.server.draft.zutaten = ["a", "b", "c"].map(id => ({name: "Karotte", mealie_food_id: id}));
+  });
+  await open();
+  await view.getByLabel("Zutat", {exact: true}).nth(2).fill("Pfeffer");
+  await view.getByText("Automatisch gespeichert.").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.server.draft.zutaten.map(row => row.mealie_food_id)), ["a", "b", null]);
+  await close();
+  await page.evaluate(() => { window.server.draft.zutaten = window.previousIngredients; });
+
   // A job that fails after the user switched away stays visible with its reason.
   await page.evaluate(() => {
     const [job, ready] = ["a".repeat(32), "b".repeat(32)];
@@ -307,12 +351,21 @@ async function runFramed(browser) {
           {id: job, titel: null, created: 1, status: window.jobStatus}]));
       }
       if (path.endsWith("/" + job)) {
-        return new Response(JSON.stringify({status: window.jobStatus, meldung: "Foto unlesbar.", bilder: []}));
+        const resumable = window.jobStatus === "unterbrochen";
+        return new Response(JSON.stringify({status: resumable ? "fehler" : window.jobStatus, wiederholbar: resumable,
+          meldung: resumable ? "Kein Ergebnis." : "Foto unlesbar.", bilder: []}));
       }
       return original(path.replace(ready, job), options);
     };
   });
   await open();
+  await view.getByText("Codex liest die Fotos aus …").waitFor();
+  await page.evaluate(() => { window.jobStatus = "unterbrochen"; });
+  await page.clock.runFor(10000);
+  await view.getByText("Kein Ergebnis. Der Auftrag wird danach fortgesetzt.").waitFor();
+  assert.equal(await view.getByRole("button", {name: "Entwurf löschen"}).isVisible(), false);
+  await page.evaluate(() => { window.jobStatus = "liest"; });
+  await page.clock.runFor(2500);
   await view.getByText("Codex liest die Fotos aus …").waitFor();
   await view.locator("#drafts").selectOption("b".repeat(32));
   await description.waitFor();

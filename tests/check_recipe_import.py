@@ -22,7 +22,7 @@ sys.modules["rezeptimport"] = package
 from rezeptimport.cover import FULL_FRAME, load_photo, preview_source, restore_photo
 from rezeptimport.draft_fields import display_draft, match_catalog, NUTRIENTS, source_nutrients
 from rezeptimport.ingredients import catalog, link_ingredients
-from rezeptimport.mealie import ImportErrorMessage, Mealie, publish, recipe_data
+from rezeptimport.mealie import ImportErrorMessage, Mealie, import_state, publish as publish_recipe, recipe_data
 
 food = {"id": str(uuid.uuid4()), "name": "Kartoffeln"}
 tools = [{"name": "Kartoffelpresse", "id": str(uuid.uuid4()), "slug": "kartoffelpresse"}]
@@ -207,17 +207,31 @@ async def handle(request):
         return web.Response(status=404)
     raise AssertionError(path)
 
+writes = 0
+
+
+async def before_write():
+    global writes
+    writes += 1
+
+
+async def publish(*args, **kwargs):
+    return await publish_recipe(*args, before_write=before_write, **kwargs)
+
+
 async def run():
     app = web.Application()
     app.router.add_route("*", "/api/{path:.*}", handle)
     async with TestServer(app) as server, ClientSession() as session:
         api = Mealie(session, str(server.make_url("")).rstrip("/"), "mock")
+        assert await import_state(api, job_id) == ("fehlt", None)
         try:
             await publish(api, draft, job_id, "Testperson", cover)
         except ImportErrorMessage as err:
             assert "Bild-Upload" in str(err)
         else:
             raise AssertionError("Temporary image failure reported as success")
+        assert writes == 1 and await import_state(api, job_id) == ("titelbild", None)
         async def original_cover(token):
             assert token == draft["titelbild"]
             return cover
@@ -226,6 +240,10 @@ async def run():
         result, unlinked = await publish(api, edited, job_id, "Testperson", None, load_cover=original_cover)
         assert result["nur_titelbild"] and result["description"] == draft["beschreibung"]
         assert unlinked == "Ungelochter Garbehälter"
+        assert writes == 2 and await import_state(api, job_id) == ("importiert", None)
+        removed_tags, stored["tags"] = stored["tags"], []
+        assert "Tags" in (await import_state(api, job_id))[1]
+        stored["tags"] = removed_tags
         assert result["image"] == "mock-1" and result["id"] == str(uuid.UUID(job_id))
         assert result["performTime"] == "45" and result["performTimeSeconds"] == 2700
         assert result["nutrition"] == {"calories": "100 kcal", "proteinContent": "2 g", "sodiumContent": "200 mg", "fatContent": "5 g"}
@@ -241,7 +259,7 @@ async def run():
         try:
             await publish(api, {**draft, "beschreibung": "Nachträglich geändert"}, job_id, "Testperson", cover)
         except ImportErrorMessage as err:
-            assert "bereits importiert" in str(err)
+            assert "bereits importiert" in str(err) and writes == 4
         else:
             raise AssertionError("Edits to an existing import reported as saved")
         assert image_uploads == 2 and creates == 1 and counts == {"Gelochter Garbehälter": 1, "Hochgeladen von: Testperson": 1}
