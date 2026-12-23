@@ -240,7 +240,9 @@ class RezeptView(HomeAssistantView):
             raise web.HTTPNotFound()
         async with hass.data[DOMAIN].for_key(job_id):
             job, _ = await hass.async_add_executor_job(read_job, job_id, user.id)
-            if (marker := await hass.async_add_executor_job(import_marker, job)) is not None:
+            marker = await hass.async_add_executor_job(import_marker, job)
+            # A known missing cover is refused by delete_draft. Only opening the draft may settle it.
+            if marker not in (None, IMPORT_COVER):
                 # Mealie may have finished the import since the last check, and then still needs the cover.
                 state = await self.reconcile_import(hass, job_id, user, {}, marker)
                 if state.get("importiert"):

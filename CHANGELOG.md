@@ -1,5 +1,9 @@
 # Änderungen
 
+## 0.4.20
+
+- Fehlt einem Rezept in Mealie nur noch das Titelbild, lässt sich der Entwurf auch dann nicht löschen, wenn Mealie das Rezept gerade nicht findet. In 0.4.19 konnte das Titelbild dabei verloren gehen.
+
 ## 0.4.19
 
 - Vor dem Löschen eines Entwurfs mit einem früheren, nicht abgeschlossenen Import fragt Rezeptimport in Mealie nach, ob das Rezept doch noch angekommen ist. So geht das Titelbild nicht verloren, wenn Mealie es noch braucht. Ist Mealie nicht erreichbar, bleibt der Entwurf erhalten.

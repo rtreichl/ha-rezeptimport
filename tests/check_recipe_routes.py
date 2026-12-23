@@ -350,6 +350,12 @@ async def run():
                 answer[:] = reply
                 await refuse_delete(linked_url, text)
                 assert (jobs.QUEUE / linked).exists()
+            # One 404, such as from another Mealie server, must not discard a cover known to be missing.
+            confirmed_file.unlink(missing_ok=True)
+            jobs.mark_import(jobs.QUEUE / linked, jobs.IMPORT_COVER)
+            answer[:] = [("fehlt", None)]
+            await refuse_delete(linked_url, "nur das Titelbild fehlt")
+            assert jobs.import_marker(jobs.QUEUE / linked) == jobs.IMPORT_COVER
             confirmed_file.unlink(missing_ok=True)
             jobs.mark_import(jobs.QUEUE / linked, jobs.IMPORT_MISSING)
             answer[:] = [("importiert", None)]
