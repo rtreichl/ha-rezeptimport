@@ -181,6 +181,8 @@ async def handle(request):
             return web.json_response(food_records[food_id], status=201)
         catalog_reads += 1
         return web.json_response({"items": list(food_records.values()), "total": len(food_records)})
+    if path == "recipes/create/zip" and zip_status:
+        return web.json_response({}, status=zip_status)
     if path == "recipes/create/zip":
         creates += 1
         part = await (await request.multipart()).next()
@@ -207,31 +209,43 @@ async def handle(request):
         return web.Response(status=404)
     raise AssertionError(path)
 
-writes = 0
+marks = []
+zip_status = None
 
 
-async def before_write():
-    global writes
-    writes += 1
+async def mark_import(marker):
+    marks.append(marker)
 
 
 async def publish(*args, **kwargs):
-    return await publish_recipe(*args, before_write=before_write, **kwargs)
+    return await publish_recipe(*args, mark_import=mark_import, **kwargs)
 
 
 async def run():
+    global zip_status
     app = web.Application()
     app.router.add_route("*", "/api/{path:.*}", handle)
     async with TestServer(app) as server, ClientSession() as session:
         api = Mealie(session, str(server.make_url("")).rstrip("/"), "mock")
         assert await import_state(api, job_id) == ("fehlt", None)
+        # Only a clear refusal proves that Mealie did not take the recipe.
+        for zip_status, expected in ((422, ["", "fehlt"]), (408, [""]), (504, [""])):
+            marks.clear()
+            try:
+                await publish(api, draft, job_id, "Testperson", cover)
+            except ImportErrorMessage as err:
+                assert str(zip_status) in str(err) and marks == expected
+            else:
+                raise AssertionError("Refused import reported as success")
+        zip_status = None
+        marks.clear()
         try:
             await publish(api, draft, job_id, "Testperson", cover)
         except ImportErrorMessage as err:
             assert "Bild-Upload" in str(err)
         else:
             raise AssertionError("Temporary image failure reported as success")
-        assert writes == 1 and await import_state(api, job_id) == ("titelbild", None)
+        assert marks == [""] and await import_state(api, job_id) == ("titelbild", None)
         async def original_cover(token):
             assert token == draft["titelbild"]
             return cover
@@ -240,7 +254,7 @@ async def run():
         result, unlinked = await publish(api, edited, job_id, "Testperson", None, load_cover=original_cover)
         assert result["nur_titelbild"] and result["description"] == draft["beschreibung"]
         assert unlinked == "Ungelochter Garbehälter"
-        assert writes == 2 and await import_state(api, job_id) == ("importiert", None)
+        assert marks == ["", "titelbild"] and await import_state(api, job_id) == ("importiert", None)
         removed_tags, stored["tags"] = stored["tags"], []
         assert "Tags" in (await import_state(api, job_id))[1]
         stored["tags"] = removed_tags
@@ -259,7 +273,7 @@ async def run():
         try:
             await publish(api, {**draft, "beschreibung": "Nachträglich geändert"}, job_id, "Testperson", cover)
         except ImportErrorMessage as err:
-            assert "bereits importiert" in str(err) and writes == 4
+            assert "bereits importiert" in str(err) and marks == ["", "titelbild", "fehlt", "fehlt"]
         else:
             raise AssertionError("Edits to an existing import reported as saved")
         assert image_uploads == 2 and creates == 1 and counts == {"Gelochter Garbehälter": 1, "Hochgeladen von: Testperson": 1}

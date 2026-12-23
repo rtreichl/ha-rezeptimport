@@ -1,5 +1,12 @@
 # Änderungen
 
+## 0.4.18
+
+- Meldet Mealie nach einem abgebrochenen Import, dass das Rezept fehlt, bleibt der Entwurf noch bis zu fünf Minuten geschlossen und wird weiter geprüft. Kommt das Rezept erst später in Mealie an, erkennt Rezeptimport das beim nächsten Öffnen.
+- Solange ein Import nicht bestätigt ist, lässt sich dasselbe Rezept nicht aus einem zweiten Browser-Tab erneut senden.
+- Entwürfe mit unbestätigtem Import oder fehlendem Titelbild lassen sich nicht mehr löschen, damit das Bild für den erneuten Import erhalten bleibt.
+- Fotoaufträge, die der Worker noch fortsetzen kann, sind auch dann vor dem Löschen geschützt, wenn der Entwurf schon geschrieben wurde.
+
 ## 0.4.17
 
 - Bleibt das Ergebnis eines Imports offen, etwa nach einem Neustart von Home Assistant, fragt Rezeptimport direkt in Mealie nach dem Rezept. Der Entwurf bleibt geschlossen, bis Mealie antwortet. Fehlt nur das Titelbild, lässt es sich mit einem erneuten Import nachreichen.

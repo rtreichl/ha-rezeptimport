@@ -13,12 +13,16 @@ from .cover import FULL_FRAME
 from .draft_fields import NUTRIENTS, TOOL_VARIANTS, UNIT_VARIANTS, display_draft
 from .ingredients import key, link_ingredients
 from .jobs import (
-    COVER, IMPORT_STARTED, JOB, MAX_PAGES, MAX_PHOTO, cover_path, create_job, delete_draft, draft_revision,
-    job_status, mark_imported, open_drafts, photo_extension, preview_file,
+    COVER, IMPORT_COVER, IMPORT_MISSING, IMPORT_STARTED, IMPORT_UNKNOWN, JOB, MAX_PAGES, MAX_PHOTO, cover_path,
+    create_job, delete_draft, draft_revision, job_status, mark_import, mark_imported, open_drafts, photo_extension, preview_file,
     read_cover, read_job, retouch_status, save_cover, validate_draft, write_json,
 )
 from .mealie import ImportErrorMessage, Mealie, MealieHTTPError, import_state, publish
 from .worker_files import WORKER_HEARTBEAT, heartbeat_mtime
+
+# Mealie may still finish an import for a while after the request for it was cut off.
+LATE_IMPORT_SECONDS = 300
+
 
 class RezeptView(HomeAssistantView):
     """Autorisierter Zugriff auf einen Rezeptauftrag."""
@@ -44,19 +48,33 @@ class RezeptView(HomeAssistantView):
         base, token = entry.data["url"], entry.data["token"]
         return Mealie(async_get_clientsession(hass), base, token)
 
-    async def reconcile_import(self, hass, job_id, user, state):
+    async def reconcile_import(self, hass, job_id, user, state, marker):
         """Settle an import that started without a recorded result."""
+        job, _ = await hass.async_add_executor_job(read_job, job_id, user.id)
         try:
             result, hint = await import_state(await self.mealie(hass), job_id)
         except ImportErrorMessage as err:
             self.check_auth(hass, err)
-            return {"status": "import_offen"}
-        job, _ = await hass.async_add_executor_job(read_job, job_id, user.id)
+            if marker == IMPORT_UNKNOWN:
+                return {"status": "import_offen", "meldung":
+                        "Mealie ist nicht erreichbar. Ob der Import abgeschlossen wurde, wird weiter geprüft …"}
+            return {**state, "titelbild_offen": marker == IMPORT_COVER}
         if result == "importiert":
             await hass.async_add_executor_job(mark_imported, job)
+            if marker == IMPORT_MISSING:
+                # The draft was editable again before Mealie finished the import.
+                late = "Falls du den Entwurf nach dem Import geändert hast, übernimm das direkt in Mealie."
+                hint = f"{hint} {late}" if hint else late
             return {**state, "importiert": True, "import_hinweis": hint}
-        await hass.async_add_executor_job(lambda: (job / IMPORT_STARTED).unlink(missing_ok=True))
-        return {**state, "titelbild_offen": result == "titelbild"}
+        if result == "fehlt" and marker == IMPORT_UNKNOWN:
+            started = await hass.async_add_executor_job(lambda: (job / IMPORT_STARTED).stat().st_mtime)
+            if abs(time.time() - started) < LATE_IMPORT_SECONDS:
+                return {"status": "import_offen", "meldung":
+                        "Das Rezept ist noch nicht in Mealie angekommen. Das wird bis zu fünf Minuten lang weiter geprüft …"}
+        settled = IMPORT_COVER if result == "titelbild" else IMPORT_MISSING
+        if settled != marker:
+            await hass.async_add_executor_job(mark_import, job, settled)
+        return {**state, "titelbild_offen": settled == IMPORT_COVER}
 
     async def post(self, request, job_id=None, photo=None):
         hass, user = self.context(request)
@@ -114,6 +132,8 @@ class RezeptView(HomeAssistantView):
                 state = await hass.async_add_executor_job(job_status, job_id, user.id, hass.data.get(FOOD_CATALOG))
                 if state["status"] != "fertig":
                     raise web.HTTPConflict(text="Der Entwurf ist noch nicht fertig.")
+                if state["importmarke"] == IMPORT_UNKNOWN:
+                    raise web.HTTPConflict(text="Der Import nach Mealie ist noch nicht bestätigt. Öffne den Entwurf erneut.")
                 if request.query.get("version") != draft_revision(state["entwurf"]):
                     raise web.HTTPConflict(text="Der Entwurf wurde inzwischen geändert. Bitte erneut prüfen und speichern.")
                 try:
@@ -129,14 +149,14 @@ class RezeptView(HomeAssistantView):
                         except web.HTTPNotFound:
                             return None
 
-                    async def before_write():
-                        await hass.async_add_executor_job((job / IMPORT_STARTED).touch)
+                    async def record_import(marker):
+                        await hass.async_add_executor_job(mark_import, job, marker)
 
                     locks = hass.data[DOMAIN]
                     async with locks.for_key("title:" + key(draft["titel"])):
                         result, pending = await publish(
                             api, draft, job_id, user.name or user.id, cover,
-                            before_write=before_write, confirmed=confirmed, load_cover=load_original_cover, locks=locks,
+                            mark_import=record_import, confirmed=confirmed, load_cover=load_original_cover, locks=locks,
                         )
                     await hass.async_add_executor_job(mark_imported, job)
                 except ImportErrorMessage as err:
@@ -208,8 +228,8 @@ class RezeptView(HomeAssistantView):
             state = await hass.async_add_executor_job(
                 job_status, job_id, user.id, hass.data.get(FOOD_CATALOG)
             )
-            if state.pop("import_offen", False):
-                state = await self.reconcile_import(hass, job_id, user, state)
+            if (marker := state.pop("importmarke", None)) is not None:
+                state = await self.reconcile_import(hass, job_id, user, state, marker)
         if state["status"] == "fertig":
             state["nutrients"] = {field: [label, unit] for field, (label, unit, _) in NUTRIENTS.items()}
         return self.json(state)
@@ -256,7 +276,7 @@ class RezeptView(HomeAssistantView):
                                   "gespeicherte_version": state["gespeicherte_version"]})
             if state["importiert"]:
                 raise web.HTTPConflict(text="Dieses Rezept ist bereits in Mealie importiert. Ändere es direkt in Mealie.")
-            if state["import_offen"]:
+            if state["importmarke"] == IMPORT_UNKNOWN:
                 raise web.HTTPConflict(text="Der Import nach Mealie ist noch nicht bestätigt. Öffne den Entwurf erneut.")
             if (expected := draft.get("gespeicherte_version")) is not None and expected != state["gespeicherte_version"]:
                 raise web.HTTPConflict(text="Dieser Entwurf wurde anderswo geändert. Öffne ihn erneut, bevor du speicherst.")

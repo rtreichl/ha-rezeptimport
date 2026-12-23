@@ -478,8 +478,7 @@ class RezeptimportPanel extends HTMLElement {
     }
     if (result.wiederholbar || result.status === "import_offen") {
       state.waiting = true;
-      wait(result.wiederholbar ? result.meldung + " Der Auftrag wird danach fortgesetzt."
-        : "Mealie ist nicht erreichbar. Ob der Import abgeschlossen wurde, wird weiter geprüft …", false);
+      wait(result.meldung + (result.wiederholbar ? " Der Auftrag wird danach fortgesetzt." : ""), false);
       return;
     }
     state.waiting = false;

@@ -29,6 +29,10 @@ QUEUE_WAIT_SECONDS = 7200
 WORKER_TASK_TIMEOUT = 600
 WORKER_ATTEMPTS = 3
 IMPORT_STARTED = "import-begonnen"
+# Contents of IMPORT_STARTED. Anything else, such as an empty file, means the outcome is unknown.
+IMPORT_UNKNOWN = ""
+IMPORT_MISSING = "fehlt"
+IMPORT_COVER = "titelbild"
 JOB = re.compile(r"[0-9a-f]{32}")
 COVER = re.compile(r"[0-9a-f]{64}")
 IMPORTED_RETENTION = timedelta(hours=24)
@@ -175,6 +179,19 @@ def open_drafts(owner):
     return sorted(results, key=lambda row: row["created"], reverse=True)
 
 
+def import_marker(job):
+    """Return what is known about an import that was started but not confirmed."""
+    try:
+        marker = (job / IMPORT_STARTED).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    return marker if marker in (IMPORT_MISSING, IMPORT_COVER) else IMPORT_UNKNOWN
+
+
+def mark_import(job, marker):
+    (job / IMPORT_STARTED).write_text(marker, encoding="utf-8")
+
+
 def delete_draft(job_id, owner):
     """Remove an open draft and its images while the worker is idle for this job."""
     import fcntl
@@ -193,9 +210,15 @@ def delete_draft(job_id, owner):
             raise web.HTTPConflict(text="Für diesen Entwurf läuft noch ein Auftrag. Bitte warte, bis er abgeschlossen ist.") from err
         read_job(job_id, owner)
         state = worker_state(job, order)
-        if (job / "import-bestaetigt").exists() or (
-                not (job / "entwurf.json").is_file() and (state["status"] != "fehler" or state.get("wiederholbar"))):
+        # The worker writes the draft before its final status, so only the status tells whether it is done.
+        if (job / "import-bestaetigt").exists() or state["status"] not in ("fertig", "fehler") or state.get("wiederholbar"):
             raise web.HTTPConflict(text="Dieser Auftrag ist kein offener Entwurf.")
+        marker = import_marker(job)
+        if marker == IMPORT_UNKNOWN:
+            raise web.HTTPConflict(text="Der Import nach Mealie ist noch nicht bestätigt. Öffne den Entwurf erneut.")
+        if marker == IMPORT_COVER:
+            raise web.HTTPConflict(text="Das Rezept ist in Mealie gespeichert, nur das Titelbild fehlt. "
+                                        "Starte den Import erneut oder ergänze das Bild in Mealie und öffne den Entwurf erneut.")
         shutil.rmtree(job)
     except OSError as err:
         raise web.HTTPInternalServerError(text="Der Entwurf konnte nicht vollständig gelöscht werden.") from err
@@ -227,7 +250,7 @@ def job_status(job_id, owner, food_catalog=None):
         state["speicher_id"] = draft.pop("speicher_id", None)
         state["entwurf"] = display_draft(link_ingredients(draft, food_catalog))
         state["importiert"] = (job / "import-bestaetigt").exists()
-        state["import_offen"] = not state["importiert"] and (job / IMPORT_STARTED).exists()
+        state["importmarke"] = None if state["importiert"] else import_marker(job)
     state["bilder"] = order["bilder"]
     return state
 

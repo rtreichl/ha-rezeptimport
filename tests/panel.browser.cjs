@@ -302,7 +302,7 @@ async function runFramed(browser) {
     window.reply = {};
     window.hass.fetchWithAuth = async (path, options = {}) => {
       if (path.includes("/mealie?")) {
-        window.reply = {status: "import_offen"};
+        window.reply = {status: "import_offen", meldung: "Noch nicht in Mealie angekommen."};
         return new Response("Mealie konnte nicht erreicht werden.", {status: 409});
       }
       const response = await original(path, options);
@@ -312,14 +312,14 @@ async function runFramed(browser) {
   });
   await open();
   await publish.click();
-  await view.getByText("Mealie ist nicht erreichbar.").waitFor();
+  await view.getByText("Noch nicht in Mealie angekommen.").waitFor();
   assert.equal(await description.count(), 0);
   assert.equal(await view.locator("#drafts").isEnabled(), true);
   await page.evaluate(() => { window.reply = {titelbild_offen: true}; });
   await page.clock.runFor(2500);
   await view.getByText("nur das Titelbild fehlt").waitFor();
   await publish.click();
-  await view.getByText("Mealie ist nicht erreichbar.").waitFor();
+  await view.getByText("Noch nicht in Mealie angekommen.").waitFor();
   await page.evaluate(() => { window.reply = {importiert: true, import_hinweis: "Tags fehlen."}; });
   await page.clock.runFor(2500);
   await view.getByText("Hinweis: Tags fehlen.").waitFor();

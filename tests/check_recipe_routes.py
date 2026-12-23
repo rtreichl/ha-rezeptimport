@@ -132,11 +132,13 @@ async def run():
         view = views.RezeptView()
         received = []
         interrupted = []
+        blocked = []
         async def mock_mealie(hass):
             return None
-        async def mock_publish(api, draft, job_id, uploader, cover, *, before_write, confirmed, load_cover, locks):
+        async def mock_publish(api, draft, job_id, uploader, cover, *, mark_import, confirmed, load_cover, locks):
+            assert not blocked
             if interrupted:
-                await before_write()
+                await mark_import(jobs.IMPORT_UNKNOWN)
                 raise ConnectionError("Home Assistant stopped")
             if confirmed:
                 raise module.ImportErrorMessage("Dieses Rezept wurde bereits importiert.")
@@ -297,6 +299,10 @@ async def run():
                     raise module.ImportErrorMessage("Mealie konnte nicht erreicht werden.")
                 return answer[0]
             views.import_state = mock_import_state
+            async def refuse_delete(url, text):
+                if sys.platform != "win32":
+                    refused = await client.delete(url)
+                    assert refused.status == 409 and text in await refused.text()
             for outcome in ("fehlt", "titelbild", "importiert"):
                 saved = await client.put(linked_url, json=draft)
                 assert saved.status == 200, await saved.text()
@@ -304,21 +310,52 @@ async def run():
                 stopped = await client.post(linked_url + "/mealie", params={"version": (await saved.json())["version"]})
                 interrupted.clear()
                 assert stopped.status == 500 and marker.exists()
-                assert await (await client.get(linked_url)).json() == {"status": "import_offen"}
-                blocked = await client.put(linked_url, json=draft)
-                assert blocked.status == 409 and "noch nicht bestätigt" in await blocked.text()
-                answer.append((outcome, None))
+                version = (await saved.json())["version"]
+                for reply in ([], [("fehlt", None)]):
+                    answer[:] = reply
+                    state = await (await client.get(linked_url)).json()
+                    assert state["status"] == "import_offen" and ("noch nicht in Mealie" in state["meldung"]) is bool(reply)
+                    refused = await client.put(linked_url, json=draft)
+                    assert refused.status == 409 and "noch nicht bestätigt" in await refused.text()
+                    # A stale tab must not send the recipe a second time.
+                    blocked.append(True)
+                    refused = await client.post(linked_url + "/mealie", params={"version": version})
+                    blocked.clear()
+                    assert refused.status == 409 and "noch nicht bestätigt" in await refused.text()
+                    await refuse_delete(linked_url, "noch nicht bestätigt")
+                if outcome == "fehlt":
+                    old = time.time() - 301
+                    os.utime(marker, (old, old))
+                answer[:] = [(outcome, None)]
                 state = await (await client.get(linked_url)).json()
                 answer.clear()
                 assert state["importiert"] is (outcome == "importiert") and state["status"] == "fertig"
                 assert state.get("titelbild_offen", False) is (outcome == "titelbild")
-            assert (jobs.QUEUE / linked / "import-bestaetigt").exists()
+                if outcome == "titelbild":
+                    # The original cover is still needed, also while Mealie is unreachable.
+                    await refuse_delete(linked_url, "nur das Titelbild fehlt")
+                    assert (await (await client.get(linked_url)).json())["titelbild_offen"] is True
+                if outcome != "importiert":
+                    # Kept, so that later visits still ask Mealie.
+                    assert jobs.import_marker(jobs.QUEUE / linked) == outcome
+                    assert (await client.put(linked_url, json=draft)).status == 200
+            confirmed_file = jobs.QUEUE / linked / "import-bestaetigt"
+            assert confirmed_file.exists()
+            # Mealie finished an import after its draft was released for editing.
+            confirmed_file.unlink()
+            jobs.mark_import(jobs.QUEUE / linked, jobs.IMPORT_MISSING)
+            answer[:] = [("importiert", None)]
+            state = await (await client.get(linked_url)).json()
+            assert state["importiert"] is True and "direkt in Mealie" in state["import_hinweis"]
+            assert confirmed_file.exists()
             assert (await client.put(linked_url, json=draft)).status == 409
             shutil.rmtree(jobs.QUEUE / linked)
 
             # An interrupted job the worker can still resume must not be deleted.
             stale = jobs.create_job([("jpg", image.getvalue())], "owner")
             stale_status = jobs.QUEUE / stale / "status.json"
+            # The worker writes the draft before its final status.
+            jobs.write_json(jobs.QUEUE / stale / "entwurf.json", draft)
             for attempts, status in ((1, "unterbrochen"), (3, "fehler")):
                 jobs.write_json(stale_status, {"status": "liest", "versuche": attempts})
                 old = time.time() - 700
