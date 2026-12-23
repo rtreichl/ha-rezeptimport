@@ -343,13 +343,25 @@ async def run():
             assert confirmed_file.exists()
             # Mealie finished an import after its draft was released for editing.
             confirmed_file.unlink()
+            # A tab opened before that must not delete the cover Mealie still needs.
+            for reply, text in (([], "nicht erreichbar"), ([("titelbild", None)], "nur das Titelbild fehlt"),
+                                ([("importiert", None)], "inzwischen in Mealie")):
+                jobs.mark_import(jobs.QUEUE / linked, jobs.IMPORT_MISSING)
+                answer[:] = reply
+                await refuse_delete(linked_url, text)
+                assert (jobs.QUEUE / linked).exists()
+            confirmed_file.unlink(missing_ok=True)
             jobs.mark_import(jobs.QUEUE / linked, jobs.IMPORT_MISSING)
             answer[:] = [("importiert", None)]
             state = await (await client.get(linked_url)).json()
             assert state["importiert"] is True and "direkt in Mealie" in state["import_hinweis"]
             assert confirmed_file.exists()
             assert (await client.put(linked_url, json=draft)).status == 409
-            shutil.rmtree(jobs.QUEUE / linked)
+            confirmed_file.unlink()
+            answer[:] = [("fehlt", None)]
+            if sys.platform != "win32":
+                assert (await client.delete(linked_url)).status == 204
+            shutil.rmtree(jobs.QUEUE / linked, ignore_errors=True)
 
             # An interrupted job the worker can still resume must not be deleted.
             stale = jobs.create_job([("jpg", image.getvalue())], "owner")

@@ -1,5 +1,9 @@
 # Änderungen
 
+## 0.4.19
+
+- Vor dem Löschen eines Entwurfs mit einem früheren, nicht abgeschlossenen Import fragt Rezeptimport in Mealie nach, ob das Rezept doch noch angekommen ist. So geht das Titelbild nicht verloren, wenn Mealie es noch braucht. Ist Mealie nicht erreichbar, bleibt der Entwurf erhalten.
+
 ## 0.4.18
 
 - Meldet Mealie nach einem abgebrochenen Import, dass das Rezept fehlt, bleibt der Entwurf noch bis zu fünf Minuten geschlossen und wird weiter geprüft. Kommt das Rezept erst später in Mealie an, erkennt Rezeptimport das beim nächsten Öffnen.

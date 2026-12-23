@@ -14,7 +14,7 @@ from .draft_fields import NUTRIENTS, TOOL_VARIANTS, UNIT_VARIANTS, display_draft
 from .ingredients import key, link_ingredients
 from .jobs import (
     COVER, IMPORT_COVER, IMPORT_MISSING, IMPORT_STARTED, IMPORT_UNKNOWN, JOB, MAX_PAGES, MAX_PHOTO, cover_path,
-    create_job, delete_draft, draft_revision, job_status, mark_import, mark_imported, open_drafts, photo_extension, preview_file,
+    create_job, delete_draft, draft_revision, import_marker, job_status, mark_import, mark_imported, open_drafts, photo_extension, preview_file,
     read_cover, read_job, retouch_status, save_cover, validate_draft, write_json,
 )
 from .mealie import ImportErrorMessage, Mealie, MealieHTTPError, import_state, publish
@@ -58,7 +58,7 @@ class RezeptView(HomeAssistantView):
             if marker == IMPORT_UNKNOWN:
                 return {"status": "import_offen", "meldung":
                         "Mealie ist nicht erreichbar. Ob der Import abgeschlossen wurde, wird weiter geprüft …"}
-            return {**state, "titelbild_offen": marker == IMPORT_COVER}
+            return {**state, "titelbild_offen": marker == IMPORT_COVER, "import_ungeprueft": True}
         if result == "importiert":
             await hass.async_add_executor_job(mark_imported, job)
             if marker == IMPORT_MISSING:
@@ -239,6 +239,15 @@ class RezeptView(HomeAssistantView):
         if not job_id or photo is not None or not JOB.fullmatch(job_id):
             raise web.HTTPNotFound()
         async with hass.data[DOMAIN].for_key(job_id):
+            job, _ = await hass.async_add_executor_job(read_job, job_id, user.id)
+            if (marker := await hass.async_add_executor_job(import_marker, job)) is not None:
+                # Mealie may have finished the import since the last check, and then still needs the cover.
+                state = await self.reconcile_import(hass, job_id, user, {}, marker)
+                if state.get("importiert"):
+                    raise web.HTTPConflict(text="Dieses Rezept ist inzwischen in Mealie importiert. Öffne den Entwurf erneut.")
+                if marker == IMPORT_MISSING and state.get("import_ungeprueft"):
+                    raise web.HTTPConflict(text="Mealie ist nicht erreichbar. Vor dem Löschen muss geprüft werden, "
+                                                "ob ein früherer Import doch noch angekommen ist. Versuche es später erneut.")
             await hass.async_add_executor_job(delete_draft, job_id, user.id)
         return web.Response(status=204)
 
