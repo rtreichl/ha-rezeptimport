@@ -131,9 +131,31 @@ async function runFramed(browser) {
   await page.evaluate(() => window.rezeptimportRunningSaves.set("a".repeat(32), new Promise(() => {})));
   await open();
   await view.getByText("Warte auf das Speichern des Entwurfs …").waitFor();
-  await page.clock.fastForward(36000);
+  await page.clock.fastForward(66000);
   await description.waitFor();
   await close();
+
+  // Every save in a chain gets its own time limit.
+  await page.evaluate(() => { window.server.held.save = []; });
+  await open();
+  await description.fill("Kette eins");
+  await held("save");
+  await description.fill("Kette zwei");
+  await close();
+  await open();
+  await view.getByText("Warte auf das Speichern des Entwurfs …").waitFor();
+  await page.clock.fastForward(40000);
+  await answer("save");
+  await held("save");
+  await page.clock.fastForward(40000);
+  assert.equal(await page.evaluate(() => window.rezeptimportRunningSaves.size), 1);
+  assert.equal(await description.isVisible(), false);
+  await answer("save");
+  await description.waitFor();
+  assert.equal(await description.inputValue(), "Kette zwei");
+  await page.evaluate(() => { delete window.server.held.save; });
+  await close();
+  assert.deepEqual(prompts, []);
 
   // Suggested cover: an import cannot overtake the page that is still loading.
   await page.evaluate(() => {
@@ -141,6 +163,23 @@ async function runFramed(browser) {
     window.server.draft.bildvorschlag = {seite: 1, oben_links: [0, 0], oben_rechts: [1, 0],
       unten_rechts: [1, 1], unten_links: [0, 1], drehung: 0};
   });
+  // Leaving while the suggested cover loads must not leave unsaved changes behind.
+  await open();
+  await held("preview");
+  await page.evaluate(() => {
+    const fetchWithAuth = window.hass.fetchWithAuth;
+    window.hass.fetchWithAuth = async (path, options) => {
+      const response = await fetchWithAuth(path, options);
+      if (path.endsWith("f".repeat(64))) window.coverLoaded = true;
+      return response;
+    };
+  });
+  await close();
+  await answer("preview");
+  await page.waitForFunction(() => window.coverLoaded);
+  await page.waitForTimeout(200);
+  assert.deepEqual(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.includes("ungespeichert"))), []);
+
   await open();
   await held("preview");
   await publish.click();

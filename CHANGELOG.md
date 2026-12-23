@@ -1,5 +1,10 @@
 # Änderungen
 
+## 0.4.12
+
+- Wird das Panel verlassen, während das vorgeschlagene Titelbild noch lädt, fragt es beim nächsten Öffnen nicht mehr nach ungespeicherten Änderungen.
+- Beim Wiederöffnen wartet das Panel auf jeden laufenden Speichervorgang einzeln, jeweils bis zu 65 Sekunden. Folgen mehrere langsame Speichervorgänge aufeinander, entsteht kein falscher Konflikt mehr.
+
 ## 0.4.11
 
 - Der Mealie-Import wartet auf das vorgeschlagene Titelbild oder ein separates Gerichtsfoto, auch solange dessen Vorlage noch lädt. Schlägt das Laden fehl, bleibt der Import möglich.

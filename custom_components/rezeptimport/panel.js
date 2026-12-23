@@ -1,5 +1,6 @@
 const rezeptimportMissingJobLimit = 3 * 60 * 1000;
-const rezeptimportSaveWaitLimit = 35 * 1000;
+// One save can send two requests of up to 30 seconds each.
+const rezeptimportSaveWaitLimit = 65 * 1000;
 // Home Assistant creates a new iframe for every visit. The parent window outlives it.
 const rezeptimportHost = (() => {
   try {
@@ -376,16 +377,18 @@ class RezeptimportPanel extends HTMLElement {
         this.root.querySelector("#result").hidden = true;
         this.status("Warte auf das Speichern des Entwurfs …");
         // A removed iframe may never settle its promise.
-        let expired = false;
-        let timer;
-        const limit = new Promise(resolve => {
-          timer = setTimeout(() => { expired = true; resolve(); }, rezeptimportSaveWaitLimit);
-        });
-        while (active() && !expired && rezeptimportSaves.has(id)) {
-          await Promise.race([rezeptimportSaves.get(id), limit]);
+        while (active() && rezeptimportSaves.has(id)) {
+          const save = rezeptimportSaves.get(id);
+          let timer;
+          const limit = new Promise(resolve => {
+            timer = setTimeout(() => {
+              if (rezeptimportSaves.get(id) === save) rezeptimportSaves.delete(id);
+              resolve();
+            }, rezeptimportSaveWaitLimit);
+          });
+          await Promise.race([save, limit]);
+          clearTimeout(timer);
         }
-        clearTimeout(timer);
-        if (expired) rezeptimportSaves.delete(id);
       }
       if (!active()) return;
       result = await (await this.request("/" + id)).json();
@@ -1066,6 +1069,8 @@ class RezeptimportPanel extends HTMLElement {
         const result = await this.timedRequest("/" + id + "/titelbild", options, 60000,
           "Das Bild wurde nicht rechtzeitig aufbereitet.");
         previewURL = await loadImage(preview, result.titelbild, previewURL);
+        // The draft was closed meanwhile, so nobody chose this cover.
+        if (!preview.isConnected) return;
         preview.hidden = false;
         base.hidden = false;
         cover.token = result.titelbild;
