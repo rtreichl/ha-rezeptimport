@@ -9,6 +9,7 @@ import uuid
 import tempfile
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
+from unittest.mock import patch
 
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
@@ -94,6 +95,27 @@ def check_cleanup():
     print("Upload retention, active locks and unrelated files passed.")
 
 
+def check_failed_upload():
+    with tempfile.TemporaryDirectory() as queue:
+        previous, jobs.QUEUE = jobs.QUEUE, Path(queue)
+        try:
+            for failing in ("seite-2.jpg", "auftrag.json"):
+                def disk_full(path, *_args, **_kwargs):
+                    if failing in path.name:
+                        raise OSError(28, "No space left on device")
+
+                with patch.object(Path, "write_bytes", disk_full), patch.object(Path, "write_text", disk_full):
+                    try:
+                        jobs.create_job([("jpg", b"1"), ("jpg", b"2")], "owner")
+                    except OSError as err:
+                        assert err.errno == 28
+                    else:
+                        raise AssertionError("Failed upload reported as saved")
+                assert not list(jobs.QUEUE.iterdir())
+        finally:
+            jobs.QUEUE = previous
+
+
 async def run():
     with tempfile.TemporaryDirectory() as queue:
         jobs.QUEUE = Path(queue)
@@ -148,29 +170,26 @@ async def run():
             token = (await response.json())["titelbild"]
             assert (await client.get(base + "/" + token, headers={"owner": "other"})).status == 404
             assert (await client.get(base + "/" + token)).status == 200
-            edit_path = base + "/retusche-" + token
-            assert (await client.post(edit_path, headers={"owner": "other"})).status == 404
-            task = folder / ("retusche-" + token)
-            queued = await client.post(edit_path)
-            assert queued.status == 202 and (await queued.json())["status"] == "wartet"
-            assert (task / "quelle.jpg").is_file()
-            jobs.write_json(task / "status.json", {"status": "fertig"})
-            (task / "ergebnis").write_bytes(image.getvalue())
-            edited = await (await client.get(edit_path)).json()
-            assert edited["status"] == "fertig"
-            assert not (task / "ergebnis").exists()
-            assert (await (await client.get(edit_path)).json())["titelbild"] == edited["titelbild"]
-            assert (await client.get(base + "/" + edited["titelbild"])).status == 200
             studio_path = base + "/studio-" + token
             jobs.heartbeat_mtime = lambda heartbeat: time.time()
             jobs.worker_current = lambda: False
             rejected = await (await client.post(studio_path)).json()
             assert rejected["status"] == "fehler" and "alten Version" in rejected["meldung"]
             jobs.worker_current = lambda: True
+            assert (await client.post(studio_path, headers={"owner": "other"})).status == 404
             queued = await client.post(studio_path)
             assert queued.status == 202 and (await queued.json())["status"] == "wartet"
             studio_task = folder / ("studio-" + token)
-            assert (studio_task / "quelle.jpg").read_bytes() == (task / "quelle.jpg").read_bytes()
+            request_file = studio_task / "quelle.jpg"
+            assert request_file.read_bytes() == (folder / f"titelbild-{token}.jpg").read_bytes()
+            # A new click restarts the time limit of an unfinished request.
+            old = time.time() - 700
+            for status in ("wartet", "liest"):
+                jobs.write_json(studio_task / "status.json", {"status": status})
+                os.utime(request_file, (old, old))
+                assert "zu lange" in (await (await client.get(studio_path)).json())["meldung"]
+                assert (await (await client.post(studio_path)).json())["status"] == status
+                assert (await (await client.get(studio_path)).json())["status"] == status
             (studio_task / "ergebnis").write_bytes(b"invalid image")
             jobs.write_json(studio_task / "status.json", {"status": "fertig"})
             assert (await (await client.get(studio_path)).json())["status"] == "fehler"
@@ -178,7 +197,8 @@ async def run():
             (studio_task / "ergebnis").write_bytes(image.getvalue())
             jobs.write_json(studio_task / "status.json", {"status": "fertig"})
             studio = await (await client.get(studio_path)).json()
-            assert studio["status"] == "fertig"
+            assert studio["status"] == "fertig" and not (studio_task / "ergebnis").exists()
+            assert (await (await client.get(studio_path)).json())["titelbild"] == studio["titelbild"]
             assert (await client.get(base + "/" + studio["titelbild"])).status == 200
             editable = {**draft, "titelbild": token}
             first = await (await client.put(base, json=editable)).json()
@@ -243,4 +263,5 @@ async def run():
 
 if __name__ == "__main__":
     check_cleanup()
+    check_failed_upload()
     asyncio.run(run())

@@ -27,7 +27,6 @@ MAX_PAGES = 6
 MAX_QUEUED = 8
 QUEUE_WAIT_SECONDS = 7200
 WORKER_TASK_TIMEOUT = 600
-PHOTO = re.compile(r"seite-[1-6]\.(jpg|png|webp)")
 JOB = re.compile(r"[0-9a-f]{32}")
 COVER = re.compile(r"[0-9a-f]{64}")
 IMPORTED_RETENTION = timedelta(hours=24)
@@ -129,12 +128,17 @@ def create_job(photos, owner):
         raise web.HTTPServiceUnavailable(text="Es warten bereits mehrere Aufträge. Bitte später erneut versuchen.")
     job = QUEUE / uuid.uuid4().hex
     job.mkdir(mode=0o700)
-    names = []
-    for index, (extension, data) in enumerate(photos, 1):
-        name = f"seite-{index}.{extension}"
-        (job / name).write_bytes(data)
-        names.append(name)
-    write_json(job / "auftrag.json", {"owner": owner, "bilder": names, "created": time.time()})
+    try:
+        names = []
+        for index, (extension, data) in enumerate(photos, 1):
+            name = f"seite-{index}.{extension}"
+            (job / name).write_bytes(data)
+            names.append(name)
+        write_json(job / "auftrag.json", {"owner": owner, "bilder": names, "created": time.time()})
+    except OSError:
+        # Without auftrag.json the cleanup would never remove this folder.
+        shutil.rmtree(job, ignore_errors=True)
+        raise
     return job.name
 
 
@@ -246,13 +250,13 @@ def store_cover(job, photo):
     return token
 
 
-def retouch_status(job, source, *, start=False, studio=False):
+def retouch_status(job, source, *, start=False):
     original = cover_path(job, source)
-    task = job / f"{'studio' if studio else 'retusche'}-{source}"
+    task = job / f"studio-{source}"
     request = task / "quelle.jpg"
     status_file = task / "status.json"
     status = json.loads(status_file.read_text(encoding="utf-8")) if status_file.exists() else {"status": "wartet"}
-    if studio and status["status"] in ("wartet", "liest", "fehler") and (start or request.exists()):
+    if status["status"] in ("wartet", "liest", "fehler") and (start or request.exists()):
         if not -2 <= time.time() - heartbeat_mtime(WORKER_HEARTBEAT) < 20:
             return {"status": "fehler", "meldung": "Der CodexInHA-Worker antwortet nicht. Prüfe, ob CodexInHA läuft."}
         if not worker_current():
@@ -269,6 +273,9 @@ def retouch_status(job, source, *, start=False, studio=False):
     if not request.is_file():
         raise web.HTTPNotFound()
     if status["status"] in ("wartet", "liest") and time.time() - request.stat().st_mtime > 600:
+        if start:
+            os.utime(request)
+            return status
         return {"status": "fehler", "meldung": "Die Retusche dauert zu lange. Der bisherige Ausschnitt bleibt verfügbar."}
     if status["status"] == "fertig":
         try:

@@ -13,7 +13,7 @@ from .cover import FULL_FRAME
 from .draft_fields import NUTRIENTS, TOOL_VARIANTS, UNIT_VARIANTS, display_draft
 from .ingredients import key, link_ingredients
 from .jobs import (
-    COVER, JOB, MAX_PAGES, MAX_PHOTO, PHOTO, cover_path, create_job, delete_draft, draft_revision,
+    COVER, JOB, MAX_PAGES, MAX_PHOTO, cover_path, create_job, delete_draft, draft_revision,
     job_status, mark_imported, open_drafts, photo_extension, preview_file,
     read_cover, read_job, retouch_status, save_cover, validate_draft, write_json,
 )
@@ -48,11 +48,11 @@ class RezeptView(HomeAssistantView):
         hass, user = self.context(request)
         if job_id is not None and not JOB.fullmatch(job_id):
             raise web.HTTPNotFound()
-        if job_id and photo and (edit := re.fullmatch(r"(retusche|studio)-([0-9a-f]{64})", photo)):
+        if job_id and photo and (edit := re.fullmatch(r"studio-([0-9a-f]{64})", photo)):
             async with hass.data[DOMAIN].for_key(job_id):
                 job, _ = await hass.async_add_executor_job(read_job, job_id, user.id)
                 status = await hass.async_add_executor_job(
-                    lambda: retouch_status(job, edit[2], start=True, studio=edit[1] == "studio")
+                    lambda: retouch_status(job, edit[1], start=True)
                 )
             return self.json(status, status_code=202)
         if job_id and photo == "titelbild":
@@ -172,12 +172,10 @@ class RezeptView(HomeAssistantView):
             })
         if photo is not None:
             job, order = await hass.async_add_executor_job(read_job, job_id, user.id)
-            if edit := re.fullmatch(r"(retusche|studio)-([0-9a-f]{64})", photo):
+            if edit := re.fullmatch(r"studio-([0-9a-f]{64})", photo):
                 async with hass.data[DOMAIN].for_key(job_id):
                     await hass.async_add_executor_job(read_job, job_id, user.id)
-                    return self.json(await hass.async_add_executor_job(
-                        lambda: retouch_status(job, edit[2], studio=edit[1] == "studio")
-                    ))
+                    return self.json(await hass.async_add_executor_job(retouch_status, job, edit[1]))
             if COVER.fullmatch(photo):
                 path = await hass.async_add_executor_job(cover_path, job, photo)
                 return web.FileResponse(path, headers={"Cache-Control": "private, no-store"})
@@ -188,11 +186,7 @@ class RezeptView(HomeAssistantView):
                 except (OSError, ValueError, Image.DecompressionBombError) as err:
                     raise web.HTTPBadRequest(text="Für diese Seite konnte keine Bildvorschau erstellt werden.") from err
                 return web.Response(body=data, content_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
-            if not PHOTO.fullmatch(photo):
-                raise web.HTTPNotFound()
-            if photo not in order["bilder"]:
-                raise web.HTTPNotFound()
-            return web.FileResponse(job / photo, headers={"Cache-Control": "private, no-store"})
+            raise web.HTTPNotFound()
         async with hass.data[DOMAIN].for_key(job_id):
             state = await hass.async_add_executor_job(
                 job_status, job_id, user.id, hass.data.get(FOOD_CATALOG)

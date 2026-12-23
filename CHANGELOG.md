@@ -1,5 +1,12 @@
 # Änderungen
 
+## 0.4.14
+
+- Nach dem Update muss CodexInHA einmal neu starten. Bestätige dazu unter **Einstellungen → System → Reparaturen** den Eintrag **CodexInHA-Worker wiederherstellen**. Bis dahin lassen sich keine Studio-Titelbilder erstellen.
+- Ein erneuter Klick auf **Studio-Titelbild erstellen** startet das Zeitlimit eines unfertigen Auftrags neu. Bisher erschien eine Fehlermeldung, obwohl das Bild noch erstellt wurde.
+- Schlägt das Speichern hochgeladener Fotos fehl, bleiben keine unvollständigen Auftragsordner zurück.
+- Die nicht mehr verwendete einfache Retusche und der Abruf der Originalfotos wurden entfernt.
+
 ## 0.4.13
 
 - Nach einem bestätigten Mealie-Import wird der Entwurf geschlossen. Spätere Eingaben werden nicht mehr nur lokal gespeichert, ohne Mealie zu erreichen.
