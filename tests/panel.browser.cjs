@@ -200,9 +200,17 @@ async function runFramed(browser) {
   await view.getByText("In Mealie bestätigt: Suppe").waitFor();
   assert.deepEqual(await log(), ["import:none", "import:cover"]);
 
+  // An imported draft is closed, so later edits cannot be mistaken for changes in Mealie.
+  assert.equal(await description.count(), 0);
+  assert.equal(await page.evaluate(() => panel.dirty || !!panel.flushDraft), false);
+  assert.equal(await page.evaluate(() => sessionStorage.getItem("rezeptimport-auftrag")), null);
+  await close();
+
   // Separate dish photo: the same applies while the browser prepares the file.
+  await page.evaluate(() => { delete window.server.held.preview; });
+  await open();
+  await description.waitFor();
   await page.evaluate(() => {
-    delete window.server.held.preview;
     panel.preparePhoto = () => new Promise((resolve, reject) => { window.rejectPhoto = reject; });
   });
   const separate = view.getByLabel("Separates Gerichtsfoto");
@@ -216,6 +224,38 @@ async function runFramed(browser) {
   await view.getByText("In Mealie bestätigt: Suppe").waitFor();
   assert.equal((await log()).length, 3);
   await close();
+
+  // A job waiting for Codex leaves uploads and other drafts usable.
+  await page.evaluate(() => {
+    const [waiting, ready] = ["a".repeat(32), "b".repeat(32)];
+    const original = window.hass.fetchWithAuth;
+    window.restoreFetch = () => { window.hass.fetchWithAuth = original; };
+    window.hass.fetchWithAuth = async (path, options = {}) => {
+      if (path === "/api/rezeptimport" && !options.method) {
+        return new Response(JSON.stringify([{id: ready, titel: "Fertiger Entwurf"}]));
+      }
+      if (path.endsWith("/" + waiting)) return new Response(JSON.stringify({status: "wartet", bilder: []}));
+      return original(path.replace(ready, waiting), options);
+    };
+  });
+  await open();
+  const queued = view.getByText("Wartet auf CodexInHA …");
+  await queued.waitFor();
+  await page.evaluate(() => {
+    panel.preparePhoto = async photo => photo;
+    panel.photos = [new File(["test"], "foto.jpg")];
+    panel.renderPages();
+  });
+  await view.getByRole("button", {name: "Auslesen"}).click();
+  await view.getByText("Upload unterbrochen").waitFor();
+  await page.clock.runFor(10000);
+  await queued.waitFor();
+  await view.locator("#drafts").selectOption("b".repeat(32));
+  await description.waitFor();
+  await page.clock.runFor(5000);
+  assert.equal(await description.isVisible(), true);
+  await close();
+  await page.evaluate(() => window.restoreFetch());
 
   // Autosave resumes after a failed upload started with unsaved edits.
   await page.evaluate(() => { window.server.held.save = []; });

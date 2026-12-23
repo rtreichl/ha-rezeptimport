@@ -93,6 +93,8 @@ class RezeptView(HomeAssistantView):
                 raise web.HTTPBadRequest(text="Das Foto konnte nicht verarbeitet werden.") from err
             return self.json(result)
         if job_id and photo == "mealie":
+            if hass.data.get(FOOD_CATALOG) is None:
+                raise web.HTTPConflict(text="Die Mealie-Zutatenliste ist noch nicht geladen. Versuche es in fünf Minuten erneut.")
             lock = hass.data[DOMAIN].for_key(job_id)
             async with lock:
                 state = await hass.async_add_executor_job(job_status, job_id, user.id, hass.data.get(FOOD_CATALOG))

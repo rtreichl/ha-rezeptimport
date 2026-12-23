@@ -234,6 +234,20 @@ class RezeptimportPanel extends HTMLElement {
     return "rezeptimport-ungespeichert:" + (this._hass?.user?.id || "") + ":" + id;
   }
 
+  closeDraft(id) {
+    clearTimeout(this.autosaveTimer);
+    this.openDraftId = undefined;
+    this.dirty = false;
+    this.flushDraft = undefined;
+    this.urls.forEach(URL.revokeObjectURL);
+    this.urls = [];
+    this.root.querySelector("#result").hidden = true;
+    this.root.querySelector("#form").replaceChildren();
+    this.root.querySelector("#original").replaceChildren();
+    if (rezeptimportHost.sessionStorage.getItem("rezeptimport-auftrag") === id) rezeptimportHost.sessionStorage.removeItem("rezeptimport-auftrag");
+    rezeptimportHost.sessionStorage.removeItem(this.recoveryKey(id));
+  }
+
   async deleteDraft() {
     const select = this.root.querySelector("#drafts");
     const id = select.value;
@@ -253,16 +267,7 @@ class RezeptimportPanel extends HTMLElement {
       this.status("Entwurf konnte nicht gelöscht werden. " + error.message);
       return;
     }
-    this.openDraftId = undefined;
-    this.dirty = false;
-    this.flushDraft = undefined;
-    this.urls.forEach(URL.revokeObjectURL);
-    this.urls = [];
-    this.root.querySelector("#result").hidden = true;
-    this.root.querySelector("#form").replaceChildren();
-    this.root.querySelector("#original").replaceChildren();
-    if (rezeptimportHost.sessionStorage.getItem("rezeptimport-auftrag") === id) rezeptimportHost.sessionStorage.removeItem("rezeptimport-auftrag");
-    rezeptimportHost.sessionStorage.removeItem(this.recoveryKey(id));
+    this.closeDraft(id);
     select.querySelector(`option[value="${CSS.escape(id)}"]`)?.remove();
     select.value = "";
     this.root.querySelector("#draft-picker").hidden = select.options.length <= 1;
@@ -273,6 +278,7 @@ class RezeptimportPanel extends HTMLElement {
   }
 
   async submit() {
+    const waiting = this.pollState?.waiting && this.pollState.id;
     if (this.busy || this.transitioning || !await this.beginDraftTransition()) return;
     this.busy = true;
     this.renderPages();
@@ -287,12 +293,16 @@ class RezeptimportPanel extends HTMLElement {
       this.photos = [];
       rezeptimportHost.sessionStorage.setItem("rezeptimport-auftrag", id);
       this.root.querySelector("#result").hidden = true;
+      this.openDraftId = undefined;
+      this.root.querySelector("#drafts").value = "";
       this.transitioning = false;
       this.poll(id);
     } catch (error) {
       this.busy = false;
       this.unlockDraft();
       this.status(error.message);
+      // Leave time to read the error before the earlier job reports again.
+      if (waiting && this.isConnected) this.timer = setTimeout(() => this.poll(waiting), 10000);
     }
   }
 
@@ -357,20 +367,23 @@ class RezeptimportPanel extends HTMLElement {
     return prepared;
   }
 
-  async poll(id, state = {missingSince: null}) {
+  async poll(id, state = {id, missingSince: null, waiting: false}) {
     this.pollState = state;
     const active = () => this.isConnected && this.pollState === state && !this.transitioning;
-    const wait = (message, blocked = true) => {
+    const block = blocked => {
+      if (this.busy === blocked) return;
       this.busy = blocked;
       this.renderPages();
+    };
+    const wait = (message, blocked = true) => {
+      block(blocked);
       this.status(message);
       this.timer = setTimeout(() => this.poll(id, state), 2500);
     };
     let result;
     try {
       if (!active()) return;
-      this.busy = state.missingSince === null;
-      this.renderPages();
+      block(state.missingSince === null && !state.waiting);
       if (rezeptimportSaves.has(id)) {
         this.busy = true;
         this.renderPages();
@@ -398,7 +411,7 @@ class RezeptimportPanel extends HTMLElement {
       const missing = state.missingSince !== null && Date.now() - state.missingSince >= rezeptimportMissingJobLimit;
       if (!missing && (!error.status || error.status === 404 || error.status >= 500)) {
         if (error.status === 404) wait("Fotoauftrag nicht gefunden, erneute Prüfung …", false);
-        else wait("Verbindung unterbrochen, neuer Versuch …");
+        else wait("Verbindung unterbrochen, neuer Versuch …", !state.waiting);
         return;
       }
       this.busy = false;
@@ -413,9 +426,11 @@ class RezeptimportPanel extends HTMLElement {
     if (!active()) return;
     state.missingSince = null;
     if (result.status === "wartet" || result.status === "liest") {
-      wait(result.status === "wartet" ? "Wartet auf CodexInHA …" : "Codex liest die Fotos aus …");
+      state.waiting = true;
+      wait(result.status === "wartet" ? "Wartet auf CodexInHA …" : "Codex liest die Fotos aus …", false);
       return;
     }
+    state.waiting = false;
     try {
       this.busy = false;
       this.renderPages();
@@ -739,15 +754,13 @@ class RezeptimportPanel extends HTMLElement {
           feedback.textContent = "Rezept wird in Mealie angelegt und geprüft …";
           const result = await this.timedRequest(`/${id}/mealie?version=${saved.version}`, {method: "POST"}, 90000,
             "Mealie hat den Import noch nicht bestätigt. Prüfe, ob das Rezept bereits in Mealie steht.");
-          feedback.textContent = result.nur_titelbild
+          // Later edits would only reach the local job, not the recipe in Mealie.
+          this.closeDraft(id);
+          this.status((result.nur_titelbild
             ? "Titelbild in Mealie ergänzt. Änderungen am Rezept kannst du direkt in Mealie speichern."
-            : "In Mealie bestätigt: " + result.titel;
-          this.openDraftId = undefined;
-          rezeptimportHost.sessionStorage.removeItem("rezeptimport-auftrag");
+            : "In Mealie bestätigt: " + result.titel) +
+            (result.offene_utensilien?.length ? " · Als Notiz übernommen: " + result.offene_utensilien : ""));
           this.refreshDrafts();
-          if (result.offene_utensilien?.length) {
-            feedback.textContent += " · Als Notiz übernommen: " + result.offene_utensilien;
-          }
         } else {
           feedback.textContent = automatic ? "Automatisch gespeichert." : "Entwurf in Home Assistant gespeichert.";
           this.refreshDrafts();

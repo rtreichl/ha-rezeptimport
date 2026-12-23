@@ -1,5 +1,11 @@
 # Änderungen
 
+## 0.4.13
+
+- Nach einem bestätigten Mealie-Import wird der Entwurf geschlossen. Spätere Eingaben werden nicht mehr nur lokal gespeichert, ohne Mealie zu erreichen.
+- Während ein Fotoauftrag auf CodexInHA wartet oder ausgelesen wird, lassen sich andere Entwürfe öffnen und weitere Fotos hochladen.
+- Ist die Mealie-Zutatenliste noch nicht geladen, startet der Import nicht und meldet dies. Bisher gingen dabei die Verknüpfungen der Zutaten verloren.
+
 ## 0.4.12
 
 - Wird das Panel verlassen, während das vorgeschlagene Titelbild noch lädt, fragt es beim nächsten Öffnen nicht mehr nach ungespeicherten Änderungen.

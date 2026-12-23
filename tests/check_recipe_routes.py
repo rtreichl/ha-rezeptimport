@@ -120,7 +120,7 @@ async def run():
         async def executor(fn, *args):
             return fn(*args)
         app = web.Application()
-        app["hass"] = SimpleNamespace(data={module.DOMAIN: jobs.JobLocks()}, async_add_executor_job=executor)
+        app["hass"] = SimpleNamespace(data={module.DOMAIN: jobs.JobLocks(), module.FOOD_CATALOG: ({}, {}, {})}, async_add_executor_job=executor)
         @web.middleware
         async def auth(request, handler):
             request["user"] = SimpleNamespace(is_admin=True, id=request.headers.get("owner", "owner"), name="Testperson")
@@ -203,6 +203,11 @@ async def run():
             })).json()
             assert (await client.put(base, json=snapshot)).status == 409
             assert (await client.post(base + "/mealie", params={"version": first["version"]})).status == 409
+            food_catalog = app["hass"].data.pop(module.FOOD_CATALOG)
+            unlinked = await client.post(base + "/mealie", params={"version": second["version"]})
+            assert unlinked.status == 409 and "Zutatenliste" in await unlinked.text()
+            assert not received and not (folder / "import-bestaetigt").exists()
+            app["hass"].data[module.FOOD_CATALOG] = food_catalog
             result = await client.post(base + "/mealie", params={"version": second["version"]})
             assert result.status == 200, await result.text()
             assert (folder / "import-bestaetigt").is_file()
