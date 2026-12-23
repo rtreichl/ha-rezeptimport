@@ -235,6 +235,8 @@ class RezeptView(HomeAssistantView):
                 return self.json({"gespeichert": True, "entwurf": state["entwurf"],
                                   "version": draft_revision(state["entwurf"]),
                                   "gespeicherte_version": state["gespeicherte_version"]})
+            if state["importiert"]:
+                raise web.HTTPConflict(text="Dieses Rezept ist bereits in Mealie importiert. Ändere es direkt in Mealie.")
             if (expected := draft.get("gespeicherte_version")) is not None and expected != state["gespeicherte_version"]:
                 raise web.HTTPConflict(text="Dieser Entwurf wurde anderswo geändert. Öffne ihn erneut, bevor du speicherst.")
             changes = {name: draft[name] for name in editable if name in draft}

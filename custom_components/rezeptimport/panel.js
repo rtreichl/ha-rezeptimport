@@ -52,6 +52,7 @@ class RezeptimportPanel extends HTMLElement {
     clearTimeout(this.autosaveTimer);
     if (this.dirty && !this.busy) this.flushDraft?.();
     clearTimeout(this.timer);
+    clearTimeout(this.draftsTimer);
     this.pollState = undefined;
     this.urls.forEach(URL.revokeObjectURL);
     this.urls = [];
@@ -125,10 +126,11 @@ class RezeptimportPanel extends HTMLElement {
           <ol id="pages"></ol>
           <button id="submit" class="primary" disabled>Auslesen</button>
           <p id="status" role="status" aria-live="polite"></p>
-          <label id="draft-picker" hidden>Offene Entwürfe
+          <label id="draft-picker" hidden>Offene Entwürfe und Fotoaufträge
             <select id="drafts"><option value="">Entwurf öffnen …</option></select>
           </label>
           <button id="delete-draft" type="button" hidden>Entwurf löschen</button>
+          <p id="failed-jobs" role="status"></p>
         </section>
         <div class="grid" id="result" hidden>
           <section><h2>Entwurf</h2><form id="form"></form><p id="save-status" role="status"></p></section>
@@ -215,18 +217,40 @@ class RezeptimportPanel extends HTMLElement {
     this.refreshDrafts();
   }
 
+  draftLabel(draft) {
+    const label = {wartet: "Fotoauftrag wartet", liest: "Fotoauftrag wird ausgelesen",
+      fehler: "Fotoauftrag fehlgeschlagen"}[draft.status];
+    return label ? label + " · " + new Date(draft.created * 1000).toLocaleString("de-DE",
+      {dateStyle: "short", timeStyle: "short"}) : draft.titel;
+  }
+
   async refreshDrafts() {
+    clearTimeout(this.draftsTimer);
     try {
       const drafts = await (await this.request("")).json();
       if (!this.isConnected) return;
+      this.pendingJobs = drafts.some(draft => ["wartet", "liest"].includes(draft.status));
       const select = this.root.querySelector("#drafts");
-      select.replaceChildren(new Option("Entwurf öffnen …", ""));
-      for (const draft of drafts) select.append(new Option(draft.titel, draft.id));
+      const options = [["", "Entwurf öffnen …"], ...drafts.map(draft => [draft.id, this.draftLabel(draft)])];
+      // Replacing unchanged options would close a menu the user has just opened.
+      if (JSON.stringify(options) !== JSON.stringify(Array.from(select.options, option => [option.value, option.textContent]))) {
+        select.replaceChildren(...options.map(([id, label]) => new Option(label, id)));
+      }
+      const failed = drafts.filter(draft => draft.status === "fehler").length;
+      const notice = !failed ? "" : (failed === 1 ? "Ein Fotoauftrag ist" : failed + " Fotoaufträge sind") +
+        " fehlgeschlagen. Den Grund siehst du, wenn du den Auftrag in der Liste öffnest.";
+      const failedJobs = this.root.querySelector("#failed-jobs");
+      if (failedJobs.textContent !== notice) failedJobs.textContent = notice;
       select.value = rezeptimportHost.sessionStorage.getItem("rezeptimport-auftrag") || "";
       this.root.querySelector("#draft-picker").hidden = !drafts.length;
       this.renderDraftActions();
     } catch (error) {
       console.warn("Rezeptimport konnte offene Entwürfe nicht laden:", error.message);
+    }
+    // Follow jobs that are not open, so their result shows up in the list.
+    if (this.isConnected && this.pendingJobs) {
+      clearTimeout(this.draftsTimer);
+      this.draftsTimer = setTimeout(() => this.refreshDrafts(), 10000);
     }
   }
 
@@ -252,6 +276,20 @@ class RezeptimportPanel extends HTMLElement {
     this.closeDraft(id);
     this.status("Dieses Rezept ist bereits in Mealie importiert. Weitere Änderungen nimmst du direkt in Mealie vor. Du kannst jetzt das nächste Rezept auswählen.");
     this.refreshDrafts();
+  }
+
+  // The server answers only after a running import has ended, so its state is final.
+  checkImport(id) {
+    const open = rezeptimportHost.sessionStorage.getItem("rezeptimport-auftrag") === id;
+    this.closeDraft(id);
+    if (open) rezeptimportHost.sessionStorage.setItem("rezeptimport-auftrag", id);
+    if (!this.isConnected) return;
+    this.status("Der Import ist noch nicht bestätigt. Das Ergebnis wird geprüft …");
+    const state = {id, missingSince: null, waiting: true,
+      note: "Der Import wurde nicht abgeschlossen. Der Entwurf ist gespeichert, du kannst es erneut versuchen."};
+    this.pollState = state;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.poll(id, state), 0);
   }
 
   async deleteDraft() {
@@ -303,6 +341,7 @@ class RezeptimportPanel extends HTMLElement {
       this.root.querySelector("#drafts").value = "";
       this.transitioning = false;
       this.poll(id);
+      this.refreshDrafts();
     } catch (error) {
       this.busy = false;
       this.unlockDraft();
@@ -440,10 +479,14 @@ class RezeptimportPanel extends HTMLElement {
     try {
       this.busy = false;
       this.renderPages();
-      if (result.status === "fehler") this.status(result.meldung);
+      if (result.status === "fehler") {
+        this.openDraftId = id;
+        this.status(result.meldung);
+        this.refreshDrafts();
+      }
       else if (result.importiert) this.closeImported(id);
       else {
-        this.status("Entwurf fertig.");
+        this.status(state.note || "Entwurf fertig.");
         await this.showDraft(id, result);
         this.refreshDrafts();
       }
@@ -718,7 +761,7 @@ class RezeptimportPanel extends HTMLElement {
       this.busy = true;
       this.renderPages();
       if (!automatic) {
-        form.inert = true;
+        this.root.querySelector("#result").inert = true;
         addIngredient.disabled = true;
       }
       feedback.textContent = "Entwurf wird gespeichert …";
@@ -774,8 +817,12 @@ class RezeptimportPanel extends HTMLElement {
         }
         return true;
       } catch (error) {
-        // The import may have finished although its answer was lost.
-        if (importing && await this.timedRequest("/" + id, {}, 10000, "").then(state => state.importiert).catch(() => false)) {
+        if (importing && (!error.status || error.status >= 500)) {
+          this.checkImport(id);
+          return false;
+        }
+        // Another tab or an earlier attempt may have imported this draft.
+        if (publishRequested && error.status === 409 && await this.timedRequest("/" + id, {}, 10000, "").then(state => state.importiert).catch(() => false)) {
           this.closeImported(id);
           return true;
         }
@@ -801,7 +848,7 @@ class RezeptimportPanel extends HTMLElement {
         this.busy = false;
         this.renderPages();
         if (!automatic) {
-          form.inert = false;
+          this.root.querySelector("#result").inert = false;
           addIngredient.disabled = false;
         }
         save.disabled = false;

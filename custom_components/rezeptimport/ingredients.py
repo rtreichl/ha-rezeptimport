@@ -38,7 +38,12 @@ def catalog(rows):
 
 
 def link_ingredients(draft, food_catalog=None):
-    foods, names, alternatives = food_catalog if food_catalog is not None else ({}, {}, {})
+    if food_catalog is None:
+        # Keep earlier links. They cannot be checked or restored without the catalog.
+        for item in draft["zutaten"]:
+            item.update(mealie_food_candidates=[], mealie_food_id=item.get("mealie_food_id"), mealie_status="katalog_fehlt")
+        return draft
+    foods, names, alternatives = food_catalog
     for item in draft["zutaten"]:
         original = item["name"].strip()
         variant = key(original)
@@ -54,7 +59,7 @@ def link_ingredients(draft, food_catalog=None):
             for food_id in sorted(matches, key=lambda food_id: (foods[food_id], food_id))
         ] if len(matches) > 1 else []
         item["mealie_food_id"] = None
-        item["mealie_status"] = "mehrdeutig" if matches else "offen" if food_catalog is not None else "katalog_fehlt"
+        item["mealie_status"] = "mehrdeutig" if matches else "offen"
         if choice and choice not in matches:
             item["mealie_status"] = "auswahl_fehlt"
         elif choice or len(matches) == 1:

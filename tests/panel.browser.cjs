@@ -255,6 +255,77 @@ async function runFramed(browser) {
   await close();
   await page.evaluate(() => window.restoreFetch());
 
+  // While an import is unresolved its draft stays closed, however long the check takes.
+  await page.evaluate(() => {
+    const original = window.hass.fetchWithAuth;
+    window.restoreFetch = () => { window.hass.fetchWithAuth = original; };
+    window.checks = 0;
+    window.importState = "offline";
+    window.hass.fetchWithAuth = async (path, options = {}) => {
+      if (path.includes("/mealie?")) throw new TypeError("Verbindung verloren");
+      if (options.method || !path.endsWith("/" + "a".repeat(32)) || !window.importStarted) return original(path, options);
+      window.checks++;
+      if (window.importState === "offline") throw new TypeError("Offline");
+      const response = await original(path, options);
+      return new Response(JSON.stringify({...await response.json(), importiert: window.importState === "done"}));
+    };
+  });
+  for (const outcome of ["open", "done"]) {
+    await page.evaluate(() => { window.importStarted = false; window.importState = "offline"; window.checks = 0; });
+    await open();
+    await description.waitFor();
+    await page.evaluate(() => { window.importStarted = true; });
+    await publish.click();
+    await view.getByText("Verbindung unterbrochen, neuer Versuch …").waitFor();
+    await page.clock.runFor(30000);
+    assert.ok(await page.evaluate(() => window.checks) > 3);
+    assert.equal(await description.count(), 0);
+    assert.equal(await view.locator("#drafts").isEnabled(), true);
+    await page.evaluate(outcome => { window.importState = outcome; }, outcome);
+    await page.clock.runFor(2500);
+    if (outcome === "done") {
+      await alreadyImported.waitFor();
+      assert.equal(await description.count(), 0);
+    } else {
+      await view.getByText("Der Import wurde nicht abgeschlossen.").waitFor();
+      await description.waitFor();
+      assert.equal(await publish.isEnabled(), true);
+    }
+    await close();
+  }
+  await page.evaluate(() => window.restoreFetch());
+
+  // A job that fails after the user switched away stays visible with its reason.
+  await page.evaluate(() => {
+    const [job, ready] = ["a".repeat(32), "b".repeat(32)];
+    const original = window.hass.fetchWithAuth;
+    window.restoreFetch = () => { window.hass.fetchWithAuth = original; };
+    window.jobStatus = "liest";
+    window.hass.fetchWithAuth = async (path, options = {}) => {
+      if (path === "/api/rezeptimport" && !options.method) {
+        return new Response(JSON.stringify([{id: ready, titel: "Fertiger Entwurf", created: 1, status: "fertig"},
+          {id: job, titel: null, created: 1, status: window.jobStatus}]));
+      }
+      if (path.endsWith("/" + job)) {
+        return new Response(JSON.stringify({status: window.jobStatus, meldung: "Foto unlesbar.", bilder: []}));
+      }
+      return original(path.replace(ready, job), options);
+    };
+  });
+  await open();
+  await view.getByText("Codex liest die Fotos aus …").waitFor();
+  await view.locator("#drafts").selectOption("b".repeat(32));
+  await description.waitFor();
+  await page.evaluate(() => { window.jobStatus = "fehler"; });
+  await page.clock.runFor(10000);
+  await view.getByText("Ein Fotoauftrag ist fehlgeschlagen.").waitFor();
+  assert.equal(await description.isVisible(), true);
+  await view.locator("#drafts").selectOption("a".repeat(32));
+  await view.getByText("Foto unlesbar.").waitFor();
+  await view.getByRole("button", {name: "Entwurf löschen"}).waitFor();
+  await close();
+  await page.evaluate(() => window.restoreFetch());
+
   // A job waiting for Codex leaves uploads and other drafts usable.
   await page.evaluate(() => {
     const [waiting, ready] = ["a".repeat(32), "b".repeat(32)];
@@ -610,11 +681,12 @@ async function run() {
           }
           return {json: async () => ({titel: "Kartoffelpüree"})};
         }
-        return {json: async () => null};
+        return {json: async () => path === "/kartoffelpueree" ? stored : null};
       };
-      await panel.showDraft("kartoffelpueree", {...window.savedDraft, entwurf: {
+      const stored = {...window.savedDraft, status: "fertig", importiert: false, entwurf: {
         ...window.savedDraft.entwurf, titel: "Kartoffelpüree",
-      }});
+      }};
+      await panel.showDraft("kartoffelpueree", stored);
       panel.root.querySelector("#form").addEventListener("submit", event => {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -625,7 +697,7 @@ async function run() {
     await page.getByText("Rezept wird in Mealie angelegt und geprüft …").waitFor();
     assert.equal(await publish.isEnabled(), false);
     await page.clock.fastForward(90001);
-    await page.getByText(/Mealie hat den Import noch nicht bestätigt/).waitFor();
+    await page.getByText(/Der Import wurde nicht abgeschlossen/).waitFor();
     assert.equal(await publish.isEnabled(), true);
     await publish.click();
     await page.getByText("In Mealie bestätigt: Kartoffelpüree").waitFor();

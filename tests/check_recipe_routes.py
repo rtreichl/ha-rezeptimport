@@ -3,6 +3,7 @@ import importlib
 import io
 import json
 import os
+import shutil
 import sys
 import time
 import uuid
@@ -231,7 +232,12 @@ async def run():
             assert (await (await client.get(base)).json())["importiert"] is False
             result = await client.post(base + "/mealie", params={"version": second["version"]})
             assert result.status == 200, await result.text()
-            assert (await (await client.get(base)).json())["importiert"] is True
+            imported = await (await client.get(base)).json()
+            assert imported["importiert"] is True
+            late = await client.put(base, json={**editable, "titel": "Zu spät", "speicher_id": "c" * 32,
+                                                "gespeicherte_version": imported["gespeicherte_version"]})
+            assert late.status == 409 and "bereits in Mealie" in await late.text()
+            assert (await (await client.get(base)).json())["entwurf"]["titel"] == "Feines Kartoffelpüree"
             assert (folder / "import-bestaetigt").is_file()
             assert await (await client.get(root)).json() == []
             repeated = await client.post(base + "/mealie", params={"version": second["version"]})
@@ -239,6 +245,38 @@ async def run():
             [published] = received
             assert published[0]["dauer"]["performTime"] == 45 and published[0]["titel"] == "Feines Kartoffelpüree"
             assert published[1:3] == (job, "Testperson") and published[3].startswith(b"\xff\xd8")
+
+            # Saving without a catalog keeps a link that its shared name could not restore.
+            linked = jobs.create_job([("jpg", image.getvalue())], "owner")
+            linked_url = root + "/" + linked
+            assert [(row["id"], row["status"]) for row in await (await client.get(root)).json()] == [(linked, "wartet")]
+            jobs.write_json(jobs.QUEUE / linked / "status.json", {"status": "fertig"})
+            jobs.write_json(jobs.QUEUE / linked / "entwurf.json", {**draft, "zutaten": [{"name": "Möhrchen"}, {"name": "Salz"}]})
+            app["hass"].data[module.FOOD_CATALOG] = module.index_foods(
+                [("a", "Karotte", None, ["Möhrchen"]), ("b", "Karotte", None, [])])
+            state = await (await client.get(linked_url)).json()
+            for catalog in (app["hass"].data[module.FOOD_CATALOG], None):
+                app["hass"].data[module.FOOD_CATALOG] = catalog
+                saved = await client.put(linked_url, json={**draft, "zutaten": [{"name": "Karotte"}, {"name": "Pfeffer"}],
+                                                           "gespeicherte_version": state["gespeicherte_version"]})
+                assert saved.status == 200, await saved.text()
+                state = await saved.json()
+                assert [row["mealie_food_id"] for row in state["entwurf"]["zutaten"]] == ["a", None]
+            assert state["entwurf"]["zutaten"][0]["mealie_status"] == "katalog_fehlt"
+            app["hass"].data[module.FOOD_CATALOG] = module.index_foods(
+                [("a", "Karotte", None, ["Möhrchen"]), ("b", "Karotte", None, [])])
+            restored = (await (await client.get(linked_url)).json())["entwurf"]["zutaten"][0]
+            assert (restored["mealie_food_id"], restored["mealie_status"]) == ("a", "verknüpft")
+            shutil.rmtree(jobs.QUEUE / linked)
+
+            # A failed job stays listed until its owner removes it.
+            failed = jobs.create_job([("jpg", image.getvalue())], "owner")
+            jobs.write_json(jobs.QUEUE / failed / "status.json", {"status": "fehler", "meldung": "Unlesbar"})
+            [listed] = await (await client.get(root)).json()
+            assert (listed["id"], listed["status"], listed["titel"]) == (failed, "fehler", None)
+            if sys.platform != "win32":
+                assert (await client.delete(root + "/" + failed)).status == 204
+            shutil.rmtree(jobs.QUEUE / failed, ignore_errors=True)
             if sys.platform != "win32":
                 import fcntl
 

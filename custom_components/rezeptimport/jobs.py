@@ -156,15 +156,17 @@ def read_job(job_id, owner):
 
 
 def open_drafts(owner):
+    """List drafts together with jobs that are still running or have failed."""
     results = []
-    for path in QUEUE.glob("*/entwurf.json"):
+    for path in QUEUE.glob("*/auftrag.json"):
         job_id = path.parent.name
         try:
             job, order = read_job(job_id, owner)
             if (job / "import-bestaetigt").exists() or expired(job, time.time()):
                 continue
-            draft = json.loads(path.read_text(encoding="utf-8"))
-            results.append({"id": job_id, "titel": draft["titel"], "created": order["created"]})
+            status = worker_state(job, order)["status"]
+            draft = json.loads((job / "entwurf.json").read_text(encoding="utf-8")) if status == "fertig" else {"titel": None}
+            results.append({"id": job_id, "titel": draft["titel"], "created": order["created"], "status": status})
         except (web.HTTPNotFound, OSError, ValueError, KeyError):
             continue
     return sorted(results, key=lambda row: row["created"], reverse=True)
@@ -176,7 +178,7 @@ def delete_draft(job_id, owner):
 
     if not JOB.fullmatch(job_id) or QUEUE.is_symlink() or (QUEUE / job_id).is_symlink():
         raise web.HTTPNotFound()
-    job, _ = read_job(job_id, owner)
+    job, order = read_job(job_id, owner)
     try:
         fd = os.open(job, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     except FileNotFoundError as err:
@@ -187,7 +189,8 @@ def delete_draft(job_id, owner):
         except BlockingIOError as err:
             raise web.HTTPConflict(text="Für diesen Entwurf läuft noch ein Auftrag. Bitte warte, bis er abgeschlossen ist.") from err
         read_job(job_id, owner)
-        if (job / "import-bestaetigt").exists() or not (job / "entwurf.json").is_file():
+        if (job / "import-bestaetigt").exists() or (
+                not (job / "entwurf.json").is_file() and worker_state(job, order)["status"] != "fehler"):
             raise web.HTTPConflict(text="Dieser Auftrag ist kein offener Entwurf.")
         shutil.rmtree(job)
     except OSError as err:
@@ -196,8 +199,7 @@ def delete_draft(job_id, owner):
         os.close(fd)
 
 
-def job_status(job_id, owner, food_catalog=None):
-    job, order = read_job(job_id, owner)
+def worker_state(job, order):
     if (path := job / "status.json").exists():
         state = json.loads(path.read_text(encoding="utf-8"))
     else:
@@ -206,6 +208,12 @@ def job_status(job_id, owner, food_catalog=None):
         state = {"status": "fehler", "meldung": "Die Wartezeit des Auftrags ist abgelaufen. Lade die Fotos erneut hoch."}
     elif state["status"] == "liest" and time.time() - path.stat().st_mtime > WORKER_TASK_TIMEOUT:
         state = {"status": "fehler", "meldung": "Kein Ergebnis von CodexInHA. Prüfe, ob der Rezept-Worker läuft."}
+    return state
+
+
+def job_status(job_id, owner, food_catalog=None):
+    job, order = read_job(job_id, owner)
+    state = worker_state(job, order)
     if state["status"] == "fertig":
         draft = json.loads((job / "entwurf.json").read_text(encoding="utf-8"))
         state["gespeicherte_version"] = draft_revision(draft)

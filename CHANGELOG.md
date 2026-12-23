@@ -1,5 +1,12 @@
 # Änderungen
 
+## 0.4.16
+
+- Bleibt die Antwort auf einen Mealie-Import aus, schließt das Panel den Entwurf und prüft weiter, bis das Ergebnis feststeht. Wurde der Import nicht abgeschlossen, öffnet sich der gespeicherte Entwurf wieder.
+- Bereits importierte Rezepte lassen sich nicht mehr versehentlich im Entwurf ändern, auch nicht in einem zweiten Browser-Tab.
+- Ist die Mealie-Zutatenliste noch nicht geladen, bleiben vorhandene Verknüpfungen beim Speichern erhalten.
+- Die Liste der offenen Entwürfe zeigt auch wartende, laufende und fehlgeschlagene Fotoaufträge. Fehlgeschlagene Aufträge der letzten sieben Tage lassen sich dort öffnen und löschen.
+
 ## 0.4.15
 
 - Geht die Bestätigung eines erfolgreichen Mealie-Imports verloren, etwa durch eine Zeitüberschreitung, schließt das Panel den Entwurf trotzdem. Danach lässt sich direkt das nächste Rezept auswählen.
