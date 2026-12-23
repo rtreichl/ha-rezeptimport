@@ -225,6 +225,36 @@ async function runFramed(browser) {
   assert.equal((await log()).length, 3);
   await close();
 
+  // An import whose answer was lost still frees the panel for the next recipe.
+  await page.evaluate(() => {
+    const original = window.hass.fetchWithAuth;
+    let imported = false;
+    window.restoreFetch = () => { window.hass.fetchWithAuth = original; };
+    window.hass.fetchWithAuth = async (path, options = {}) => {
+      if (path.includes("/mealie?")) {
+        imported = true;
+        throw new TypeError("Verbindung verloren");
+      }
+      const response = await original(path, options);
+      if (options.method || !path.endsWith("/" + "a".repeat(32))) return response;
+      return new Response(JSON.stringify({...await response.json(), importiert: imported}));
+    };
+  });
+  const alreadyImported = view.getByText("Dieses Rezept ist bereits in Mealie importiert.");
+  await open();
+  await publish.click();
+  await alreadyImported.waitFor();
+  assert.equal(await description.count(), 0);
+  await close();
+  await open();
+  await alreadyImported.waitFor();
+  assert.equal(await description.count(), 0);
+  assert.equal(await page.evaluate(() => sessionStorage.getItem("rezeptimport-auftrag")), null);
+  await view.locator("#photos").setInputFiles({name: "neu.jpg", mimeType: "image/jpeg", buffer: Buffer.from("test")});
+  assert.equal(await view.getByRole("button", {name: "Auslesen"}).isEnabled(), true);
+  await close();
+  await page.evaluate(() => window.restoreFetch());
+
   // A job waiting for Codex leaves uploads and other drafts usable.
   await page.evaluate(() => {
     const [waiting, ready] = ["a".repeat(32), "b".repeat(32)];

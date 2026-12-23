@@ -1,5 +1,10 @@
 # Änderungen
 
+## 0.4.15
+
+- Geht die Bestätigung eines erfolgreichen Mealie-Imports verloren, etwa durch eine Zeitüberschreitung, schließt das Panel den Entwurf trotzdem. Danach lässt sich direkt das nächste Rezept auswählen.
+- Bereits importierte Rezepte werden beim erneuten Öffnen des Panels nicht mehr als Entwurf angezeigt. Nicht gespeicherte Eingaben dazu werden verworfen.
+
 ## 0.4.14
 
 - Nach dem Update muss CodexInHA einmal neu starten. Bestätige dazu unter **Einstellungen → System → Reparaturen** den Eintrag **CodexInHA-Worker wiederherstellen**. Bis dahin lassen sich keine Studio-Titelbilder erstellen.

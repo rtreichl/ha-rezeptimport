@@ -248,6 +248,12 @@ class RezeptimportPanel extends HTMLElement {
     rezeptimportHost.sessionStorage.removeItem(this.recoveryKey(id));
   }
 
+  closeImported(id) {
+    this.closeDraft(id);
+    this.status("Dieses Rezept ist bereits in Mealie importiert. Weitere Änderungen nimmst du direkt in Mealie vor. Du kannst jetzt das nächste Rezept auswählen.");
+    this.refreshDrafts();
+  }
+
   async deleteDraft() {
     const select = this.root.querySelector("#drafts");
     const id = select.value;
@@ -435,6 +441,7 @@ class RezeptimportPanel extends HTMLElement {
       this.busy = false;
       this.renderPages();
       if (result.status === "fehler") this.status(result.meldung);
+      else if (result.importiert) this.closeImported(id);
       else {
         this.status("Entwurf fertig.");
         await this.showDraft(id, result);
@@ -767,6 +774,11 @@ class RezeptimportPanel extends HTMLElement {
         }
         return true;
       } catch (error) {
+        // The import may have finished although its answer was lost.
+        if (importing && await this.timedRequest("/" + id, {}, 10000, "").then(state => state.importiert).catch(() => false)) {
+          this.closeImported(id);
+          return true;
+        }
         const unconfirmed = !!pendingSave && (!error.status || error.status === 404 || error.status >= 500);
         missingSince = pendingSave && error.status === 404 ? missingSince ?? Date.now() : null;
         const missing = missingSince !== null && Date.now() - missingSince >= rezeptimportMissingJobLimit;

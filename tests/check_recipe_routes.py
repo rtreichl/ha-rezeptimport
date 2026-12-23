@@ -228,8 +228,10 @@ async def run():
             assert unlinked.status == 409 and "Zutatenliste" in await unlinked.text()
             assert not received and not (folder / "import-bestaetigt").exists()
             app["hass"].data[module.FOOD_CATALOG] = food_catalog
+            assert (await (await client.get(base)).json())["importiert"] is False
             result = await client.post(base + "/mealie", params={"version": second["version"]})
             assert result.status == 200, await result.text()
+            assert (await (await client.get(base)).json())["importiert"] is True
             assert (folder / "import-bestaetigt").is_file()
             assert await (await client.get(root)).json() == []
             repeated = await client.post(base + "/mealie", params={"version": second["version"]})

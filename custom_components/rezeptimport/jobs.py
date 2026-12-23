@@ -211,6 +211,7 @@ def job_status(job_id, owner, food_catalog=None):
         state["gespeicherte_version"] = draft_revision(draft)
         state["speicher_id"] = draft.pop("speicher_id", None)
         state["entwurf"] = display_draft(link_ingredients(draft, food_catalog))
+        state["importiert"] = (job / "import-bestaetigt").exists()
     state["bilder"] = order["bilder"]
     return state
 
